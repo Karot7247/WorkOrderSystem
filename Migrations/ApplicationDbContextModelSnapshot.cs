@@ -371,6 +371,9 @@ namespace WorkOrderSystem.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(450)");
 
+                    b.Property<int>("CustomParticipantCount")
+                        .HasColumnType("int");
+
                     b.Property<string>("CustomParticipants")
                         .HasColumnType("nvarchar(max)");
 
@@ -484,6 +487,9 @@ namespace WorkOrderSystem.Migrations
                     b.Property<string>("ClientSignature")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("CollectorSignature")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<DateTime?>("CompletedAt")
                         .HasColumnType("datetime2");
 
@@ -513,8 +519,14 @@ namespace WorkOrderSystem.Migrations
                     b.Property<string>("GeneratedPdfPath")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<bool>("IsAmountCollected")
+                        .HasColumnType("bit");
+
                     b.Property<string>("LineRequesterDisplayName")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal?>("OnSiteQuoteAmount")
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<Guid?>("PublicAccessToken")
                         .HasColumnType("uniqueidentifier");

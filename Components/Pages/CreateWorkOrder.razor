@@ -27,6 +27,7 @@
 @inject IQuotationFileService QuotationFileSvc
 @inject ILogger<CreateWorkOrder> _logger
 @inject HttpClient Http
+@inject WorkOrderSystem.Services.DashboardNotifierService NotifierService
 
 <PageTitle>@(WorkOrderId == 0 ? "新增派工申請" : "編輯派工申請")</PageTitle>
 
@@ -362,7 +363,7 @@ else
             }
         </div>
 
-        @* ✨ 核心修改：所有人都能看到指派區塊，但一般人只能指派給自己 ✨ *@
+        @* ✨ 指派區塊 ✨ *@
         <hr />
         <h4>@(isManager || isSupervisor ? "直接指派" : "指派給自己")</h4>
         <div class="mb-3 border p-3 rounded">
@@ -379,7 +380,6 @@ else
                                        @onchange="@((ChangeEventArgs __e) => { 
                                            bool isChecked = (bool)(__e.Value ?? false);
                                            selectedEngineers[engineer.Id] = isChecked; 
-                                           // 若只有一位工程師被勾選，自動將其設為主要負責人
                                            if (isChecked && engineers.Count == 1) { primaryEngineerId = engineer.Id; }
                                            if (!isChecked && primaryEngineerId == engineer.Id) { primaryEngineerId = null; }
                                            StateHasChanged(); 
@@ -389,7 +389,6 @@ else
                                 </label>
                             </div>
                             
-                            @* 只有當選單裡有超過1位工程師時，才需要顯示「設為主要」的單選框 *@
                             <div class="form-check ms-3" style="@(engineers.Count == 1 ? "display:none;" : "")">
                                 <InputRadio id="@($"primary-{engineer.Id}")" Value="@engineer.Id" class="form-check-input" disabled="@(!isSelected)" />
                                 <label for="@($"primary-{engineer.Id}")" class="form-check-label"><small>設為主要</small></label>
@@ -399,7 +398,6 @@ else
                 </InputRadioGroup>
             </div>
             
-            @* 給一般使用者的提示 *@
             @if (!isManager && !isSupervisor)
             {
                 <small class="text-muted mt-2 d-block"><i class="bi bi-info-circle"></i> 一般權限僅能將工單指派給自己。如需分派給其他工程師，請由管理者或主管操作。</small>
@@ -658,15 +656,12 @@ else
             isManager = currentUser.IsManager;
             isSupervisor = currentUser.IsSupervisor;
 
-            // ✨ 根據權限載入不同名單 ✨
             if (isManager || isSupervisor)
             {
-                // 管理者或主管可以看到所有工程師
                 engineers = await userManager.Users.Where(u => u.IsEngineer).OrderBy(u => u.FullName).ToListAsync();
             }
             else
             {
-                // 一般使用者只能看到自己
                 engineers = new List<AppUser> { currentUser };
             }
             selectedEngineers = engineers.ToDictionary(eng => eng.Id, eng => false);
@@ -683,12 +678,11 @@ else
         {
             var dbWorkOrder = await context.WorkOrders
               .AsNoTracking()
-              .Include(wo => wo.Assignments).ThenInclude(a => a.User) // 加入 User 關聯以便獲取已指派的工程師
+              .Include(wo => wo.Assignments).ThenInclude(a => a.User) 
               .FirstOrDefaultAsync(wo => wo.Id == WorkOrderId);
               
             if (dbWorkOrder == null) { _navigationManager.NavigateTo("/"); return; }
 
-            // 若為一般使用者編輯已存在的工單，需將「原本就已經被指派」的工程師一併加入名單，避免編輯時將別人的指派洗掉
             if (!isManager && !isSupervisor)
             {
                 foreach(var assignment in dbWorkOrder.Assignments)
@@ -718,7 +712,6 @@ else
                     Status = dbWorkOrder.Status,
                 };
 
-            // 載入目前已勾選的工程師狀態
             if (engineers.Any()) { selectedEngineers = engineers.ToDictionary(eng => eng.Id, eng => false); }
             foreach (var assignment in dbWorkOrder.Assignments) 
             { 
@@ -809,6 +802,7 @@ else
                         Timestamp = DateTime.Now
                     });
                 await context.SaveChangesAsync();
+                NotifierService.NotifyUpdate();
 
                 string redirectUrl = "/myrequests";
                 if (isManager || (currentUser?.IsSupervisor ?? false)) { redirectUrl = "/manager/dashboard"; }
@@ -999,15 +993,12 @@ else
             string relativeUrl = $"/api/download/preview/quotation.pdf?fileName={encodedFileName}";
             string absoluteApiUrl = _navigationManager.ToAbsoluteUri(relativeUrl).ToString();
 
-            _logger.LogInformation("準備呼叫 API 獲取 PDF Base64: {Url}", absoluteApiUrl);
-
             var response = await Http.GetAsync(absoluteApiUrl);
             if (response.IsSuccessStatusCode)
             {
                 var pdfResponse = await response.Content.ReadFromJsonAsync<PdfPreviewResponse?>();
                 if (pdfResponse != null && !string.IsNullOrEmpty(pdfResponse.Base64Data))
                 {
-                    _logger.LogInformation("成功獲取 Base64 資料 for {FileName}", pdfResponse.FileName);
                     pdfPreviewBase64Data = pdfResponse.Base64Data;
                     pdfPreviewFileName = pdfResponse.FileName;
                     isPdfModalVisible = true;
@@ -1015,27 +1006,19 @@ else
                 else
                 {
                     previewError = pdfResponse?.ErrorMessage ?? "API 返回成功但資料為空。";
-                    _logger.LogWarning("API 返回 200 OK 但 JSON 資料為空或無效: {Error}", previewError);
                 }
             }
             else
             {
                 PdfPreviewResponse? errorResponse = null;
                 try { errorResponse = await response.Content.ReadFromJsonAsync<PdfPreviewResponse?>(); }
-                catch (Exception jsonEx) { _logger.LogError(jsonEx, "無法解析失敗回應的 JSON Body。"); }
+                catch { }
                 previewError = errorResponse?.ErrorMessage ?? $"API 請求失敗，狀態碼: {response.StatusCode}";
-                _logger.LogWarning("API 請求失敗: {StatusCode}, 訊息: {Error}", response.StatusCode, previewError);
             }
-        }
-        catch (HttpRequestException httpEx)
-        {
-            _logger.LogError(httpEx, "ShowPdfPreviewModalAsync: 呼叫 API 時發生 HttpRequestException for {FileName}", fileNameWithoutExtension);
-            previewError = $"網路請求錯誤: {httpEx.Message}";
         }
         catch (Exception ex)
         {
             previewError = $"準備預覽時發生未預期錯誤: {ex.Message}";
-            _logger.LogError(ex, "ShowPdfPreviewModalAsync error for {FileName}", fileNameWithoutExtension);
         }
         finally
         {
@@ -1075,14 +1058,12 @@ else
         {
             try
             {
-                // ✨ 圖片/文件雙軌處理邏輯 ✨
                 bool isImage = file.ContentType.StartsWith("image/") && file.ContentType != "image/svg+xml";
                 byte[] buffer;
                 string base64;
 
                 if (isImage)
                 {
-                    // 👉 圖片：進行壓縮
                     var resizedImageFile = await file.RequestImageFileAsync("image/jpeg", 1280, 1280);
                     using var ms = new MemoryStream();
                     await resizedImageFile.OpenReadStream(15 * 1024 * 1024).CopyToAsync(ms);
@@ -1091,7 +1072,6 @@ else
                 }
                 else
                 {
-                    // 👉 文件：不壓縮，允許最大 20MB
                     using var ms = new MemoryStream();
                     await file.OpenReadStream(20 * 1024 * 1024).CopyToAsync(ms); 
                     buffer = ms.ToArray();
@@ -1201,7 +1181,6 @@ else
 
                 entityToSave.UpdatedAt = DateTime.Now;
                 
-                // ✨ 解除所有權限的身分檢查，讓一般使用者的指派也能進入這段邏輯 ✨
                 var selectedIds = selectedEngineers.Where(kv => kv.Value).Select(kv => kv.Key).ToList();
                 
                 if (selectedIds.Any())
@@ -1288,6 +1267,7 @@ else
                 }
 
                 await context.SaveChangesAsync();
+                NotifierService.NotifyUpdate();
                 workOrder.Id = entityToSave.Id;
 
                 if (previewPhotos.Any())
@@ -1309,7 +1289,6 @@ else
                     {
                         try
                         {
-                            // ✨ 保留原始副檔名，如果是非圖片的附件就不會被強迫變成 .jpg ✨
                             var ext = Path.GetExtension(photo.FileName);
                             if (string.IsNullOrEmpty(ext) && photo.IsImage) ext = ".jpg";
                             var uniqueFileName = $"{Guid.NewGuid()}{ext}";
@@ -1341,19 +1320,82 @@ else
                     previewPhotos.Clear();
                 }
 
+                // ✨ 發送通知邏輯替換 ✨
                 var baseUrl = Configuration["ApplicationSettings:BaseUrl"];
                 var workOrderUrl = $"{baseUrl}/workorders/details/{entityToSave.Id}?openExternalBrowser=1";
-                if (isNewWorkOrder && entityToSave.Status == "待指派") { try { var admins = await userManager.Users.Where(u => (u.IsManager || u.IsSupervisor) && !string.IsNullOrEmpty(u.LineUserId)).ToListAsync();
-                if (admins.Any()) { var requesterName = currentUser?.FullName ?? "N/A"; var mapsUrl = !string.IsNullOrWhiteSpace(entityToSave.Address) ? $"https://www.google.com/maps/search/?api=1&query={System.Net.WebUtility.UrlEncode(entityToSave.Address)}" : "未提供";
-                var message = $"【新派工申請通知】\n申請人：{requesterName}\n客戶：{entityToSave.CustomerName}\n標題：{entityToSave.Title}\n\n查看詳情與指派：\n{workOrderUrl}\n\n地址：{entityToSave.Address ?? "未提供"}\n地圖：{mapsUrl}"; foreach (var admin in admins) { _ = lineNotifyService.SendPushMessageAsync(admin.LineUserId, message);
-                } } } catch (Exception ex) { _logger.LogError(ex, "發送 [新工單] 通知失敗");
-                } }
-                if (assignmentChanged && engineersToNotifyOnAssign.Any()) { try { foreach (var engineer in engineersToNotifyOnAssign) { if (engineer != null && !string.IsNullOrEmpty(engineer.LineUserId)) { var message = $"【新任務通知】\n您有一筆新的派工任務：\n『{entityToSave.Title}』\n\n查看詳情：\n{workOrderUrl}";
-                _ = lineNotifyService.SendPushMessageAsync(engineer.LineUserId, message); } } } catch (Exception ex) { _logger.LogError(ex, "發送 [新任務] 通知失敗");
-                } }
-                if (contentChanged && !isNewWorkOrder && entityToSave.Status == "處理中" && engineersToNotifyOnChange.Any()) { try { foreach (var engineer in engineersToNotifyOnChange.Where(e => e.Id != currentUser.Id)) { if (engineer != null && !string.IsNullOrEmpty(engineer.LineUserId)) { var message = $"【工單內容更新通知】\n工單：『{entityToSave.Title}』\n內容已有更新，請點擊以下連結查看最新詳情：\n{workOrderUrl}";
-                _ = lineNotifyService.SendPushMessageAsync(engineer.LineUserId, message); } } } catch (Exception ex) { _logger.LogError(ex, "發送 [工單更新] 通知失敗");
-                } }
+               var addressLine = string.IsNullOrWhiteSpace(entityToSave.Address) 
+                    ? "未提供" 
+                    : $"{entityToSave.Address}\n🗺️ 地圖導航：https://www.google.com/maps/search/?api=1&query={System.Net.WebUtility.UrlEncode(entityToSave.Address)}";
+                if (isNewWorkOrder && entityToSave.Status == "待指派") 
+                { 
+                    try 
+                    { 
+                        var admins = await userManager.Users.Where(u => (u.IsManager || u.IsSupervisor) && !string.IsNullOrEmpty(u.LineUserId)).ToListAsync();
+                        if (admins.Any()) 
+                        { 
+                            var requesterName = currentUser?.FullName ?? "N/A"; 
+                            var message = $@"【新派工申請通知】
+有一筆新的派工申請，等待您進行指派。
+
+📌 案件編號：#{entityToSave.Id:D6}
+🏢 客戶名稱：{entityToSave.CustomerName}
+📝 案件標題：{entityToSave.Title}
+👤 申請人：{requesterName}
+📍 施工地址：{addressLine}
+
+👉 前往查看與指派：
+{workOrderUrl}";
+                            foreach (var admin in admins) { _ = lineNotifyService.SendPushMessageAsync(admin.LineUserId, message); } 
+                        } 
+                    } catch (Exception ex) { _logger.LogError(ex, "發送 [新工單] 通知失敗"); } 
+                }
+                
+                if (assignmentChanged && engineersToNotifyOnAssign.Any()) 
+                { 
+                    try 
+                    { 
+                        var message = $@"【新任務指派通知】
+您有一筆新的派工任務，請點擊下方連結查看。
+
+📌 案件編號：#{entityToSave.Id:D6}
+🏢 客戶名稱：{entityToSave.CustomerName}
+📝 案件標題：{entityToSave.Title}
+📍 施工地址：{addressLine}
+
+👉 查看詳情與處理：
+{workOrderUrl}";
+                        foreach (var engineer in engineersToNotifyOnAssign) 
+                        { 
+                            if (engineer != null && !string.IsNullOrEmpty(engineer.LineUserId)) 
+                            { 
+                                _ = lineNotifyService.SendPushMessageAsync(engineer.LineUserId, message); 
+                            } 
+                        } 
+                    } catch (Exception ex) { _logger.LogError(ex, "發送 [新任務] 通知失敗"); } 
+                }
+                
+                if (contentChanged && !isNewWorkOrder && entityToSave.Status == "處理中" && engineersToNotifyOnChange.Any()) 
+                { 
+                    try 
+                    { 
+                        var message = $@"【工單內容更新通知】
+您負責的案件內容已有更新，請重新確認資訊。
+
+📌 案件編號：#{entityToSave.Id:D6}
+🏢 客戶名稱：{entityToSave.CustomerName}
+📝 案件標題：{entityToSave.Title}
+
+👉 查看最新詳情：
+{workOrderUrl}";
+                        foreach (var engineer in engineersToNotifyOnChange.Where(e => e.Id != currentUser.Id)) 
+                        { 
+                            if (engineer != null && !string.IsNullOrEmpty(engineer.LineUserId)) 
+                            { 
+                                _ = lineNotifyService.SendPushMessageAsync(engineer.LineUserId, message); 
+                            } 
+                        } 
+                    } catch (Exception ex) { _logger.LogError(ex, "發送 [工單更新] 通知失敗"); } 
+                }
             }
             catch (Exception ex)
             {

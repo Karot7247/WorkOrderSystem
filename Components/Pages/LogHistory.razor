@@ -16,12 +16,10 @@
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject UserManager<AppUser> UserManager
 @inject IConfiguration Configuration
-@* 注入 NavigationManager 以便進行下載導向與頁面跳轉 *@
 @inject NavigationManager NavigationManager
 
 <PageTitle>工單日誌 - @(workOrder?.Id.ToString("D6") ?? "...")</PageTitle>
 
-@* ✨ [新增] 錯誤顯影防護罩：攔截白畫面，將錯誤印在畫面上 ✨ *@
 @if (!string.IsNullOrEmpty(errorMessage))
 {
     <div class="alert alert-danger m-4" style="white-space: pre-wrap;">
@@ -29,7 +27,6 @@
         <p>@errorMessage</p>
     </div>
     <div class="m-4">
-        @* ✨ 改回標準 a 標籤，保證絕對能點擊跳轉 *@
         <a href="/workorders/details/@WorkOrderId" class="btn btn-secondary">返回工單詳情</a>
     </div>
 }
@@ -41,10 +38,53 @@ else if (workOrder != null)
             <h5 class="text-muted fw-normal">@workOrder.Title</h5>
         </div>
         <div>
-            @* ✨ 改回標準 a 標籤，保證絕對能點擊跳轉 *@
             <a href="/workorders/@WorkOrderId/logs/create" class="btn btn-primary">
                 <i class="bi bi-plus-circle-fill me-2"></i>新增日誌
             </a>
+        </div>
+    </div>
+
+    @* 專案人力成本統計儀表板 *@
+    <div class="row g-3 mb-4">
+        <div class="col-md-4">
+            <div class="card bg-primary text-white border-0 shadow-sm h-100">
+                <div class="card-body text-center">
+                    <h6 class="card-title text-white-50 fw-bold mb-2"><i class="bi bi-calendar-check me-2"></i>出勤總天數</h6>
+                    <h2 class="mb-0 fw-bold">@TotalDays <span class="fs-6 fw-normal text-white-50">天</span></h2>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card bg-success text-white border-0 shadow-sm h-100">
+                <div class="card-body text-center">
+                    <h6 class="card-title text-white-50 fw-bold mb-2"><i class="bi bi-people-fill me-2"></i>總投入人時</h6>
+                    <h2 class="mb-0 fw-bold">@TotalManHours.ToString("0.##") <span class="fs-6 fw-normal text-white-50">小時</span></h2>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card bg-info text-white border-0 shadow-sm h-100 position-relative hover-show-details" style="cursor: help;">
+                <div class="card-body text-center">
+                    <h6 class="card-title text-white-50 fw-bold mb-2"><i class="bi bi-briefcase-fill me-2"></i>約當人天 (8H/天)</h6>
+                    <h2 class="mb-0 fw-bold">@TotalManDays.ToString("0.##") <span class="fs-6 fw-normal text-white-50">人天</span></h2>
+                </div>
+
+                @if (ExternalContractorManDays.Any())
+                {
+                    <div class="contractor-details-popup shadow-lg">
+                        <h6 class="border-bottom pb-2 mb-2 text-dark fw-bold" style="font-size: 0.9rem;">外包廠商統計</h6>
+                        <ul class="list-unstyled mb-0 text-dark text-start" style="font-size: 0.85rem;">
+                            @foreach (var contractor in ExternalContractorManDays)
+                            {
+                                <li class="d-flex justify-content-between mb-1">
+                                    <span class="me-3 text-truncate">@contractor.Key</span>
+                                    <strong class="text-info">@contractor.Value.ToString("0.##") 人天</strong>
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                }
+            </div>
         </div>
     </div>
 
@@ -59,18 +99,15 @@ else if (workOrder != null)
                         <small class="ms-3 text-muted"> (由 @(log.CreatedBy?.FullName ?? "N/A") 記錄於 @log.CreatedAt.ToString("g"))</small>
                     </div>
                     <div>
-                        @* --- [NEW] 新增下載照片按鈕 --- *@
                         @if (log.Photos != null && log.Photos.Any())
                         {
                             <button type="button" class="btn btn-sm btn-outline-primary me-1" @onclick="() => DownloadLogPhotosAsync(log.Id)" title="下載此日誌的所有照片">
                                 <i class="bi bi-download"></i> 下載照片
                             </button>
                         }
-                        @* --- [NEW END] --- *@
 
                         @if (currentUser != null && (currentUser.Id == log.CreatedById || isManager || isSupervisor))
                         {
-                            @* ✨ 改回標準 a 標籤，解決迴圈內按鈕失效問題 *@
                             <a href="/workorders/@WorkOrderId/logs/edit/@log.Id" class="btn btn-sm btn-outline-secondary">編輯</a>
                             <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => DeleteLogAsync(log.Id)">刪除</button>
                         }
@@ -102,10 +139,12 @@ else if (workOrder != null)
                     <span class="mx-3">|</span>
                     <span>
                         <strong>參與人員：</strong>
-                        @* ✨ [防呆修正] 避免 Participants 為空引發 NullReferenceException ✨ *@
                         @(log.Participants != null && log.Participants.Any() ? string.Join(", ", log.Participants.Select(p => p.User?.FullName ?? "未知")) : "")
                         @(!string.IsNullOrEmpty(log.CustomParticipants) && log.Participants != null && log.Participants.Any() ? ", " : "")
-                        @log.CustomParticipants
+                        @if (!string.IsNullOrEmpty(log.CustomParticipants))
+                        {
+                            <text>@log.CustomParticipants (共 @log.CustomParticipantCount 人)</text>
+                        }
                     </span>
                 </div>
             </div>
@@ -120,7 +159,6 @@ else if (workOrder != null)
 
     <hr />
     <div>
-        @* ✨ 改回標準 a 標籤，保證絕對能點擊跳轉 *@
         <a href="/workorders/details/@WorkOrderId" class="btn btn-link px-0">返回工單詳情</a>
     </div>
 }
@@ -152,6 +190,49 @@ else
             opacity: 0.8;
             box-shadow: 0 0 10px rgba(0,123,255,0.5);
         }
+
+    .hover-show-details .contractor-details-popup {
+        display: none;
+        position: absolute;
+        top: 100%;
+        left: 50%;
+        transform: translateX(-50%);
+        background-color: white;
+        border-radius: 8px;
+        padding: 12px 15px;
+        min-width: 220px;
+        z-index: 1050;
+        margin-top: 10px;
+        border: 1px solid rgba(0,0,0,0.1);
+    }
+
+    .hover-show-details:hover .contractor-details-popup {
+        display: block;
+        animation: fadeIn 0.2s ease-in-out;
+    }
+
+    .hover-show-details .contractor-details-popup::before {
+        content: '';
+        position: absolute;
+        top: -8px;
+        left: 50%;
+        transform: translateX(-50%);
+        border-width: 0 8px 8px 8px;
+        border-style: solid;
+        border-color: transparent transparent white transparent;
+    }
+
+    @@keyframes fadeIn {
+        from {
+            opacity: 0;
+            transform: translate(-50%, 10px);
+        }
+
+        to {
+            opacity: 1;
+            transform: translate(-50%, 0);
+        }
+    }
 </style>
 
 @code {
@@ -168,16 +249,100 @@ else
     private bool isGalleryVisible = false;
     private int galleryStartIndex = 0;
 
-    // ✨ 紀錄錯誤用的變數
     private string? errorMessage;
 
+    // ==========================================
+    // ✨ 智慧防呆的專案人力成本計算屬性
+    // ==========================================
+    private int TotalDays => workOrder?.WorkLogs?.Select(l => l.LogDate.Date).Distinct().Count() ?? 0;
+
+    private decimal TotalManHours
+    {
+        get
+        {
+            if (workOrder?.WorkLogs == null || !workOrder.WorkLogs.Any()) return 0m;
+
+            decimal totalHours = 0m;
+            var logsByDate = workOrder.WorkLogs.GroupBy(l => l.LogDate.Date);
+
+            foreach (var dateGroup in logsByDate)
+            {
+                var distinctUserIdsOnThisDay = dateGroup
+                    .SelectMany(l => l.Participants ?? new List<WorkLogParticipant>())
+                    .Where(p => !string.IsNullOrEmpty(p.UserId))
+                    .Select(p => p.UserId)
+                    .Distinct()
+                    .Count();
+
+                int customOuterCount = dateGroup.Sum(l => l.CustomParticipantCount);
+                decimal baseTimeSpent = dateGroup.Max(l => l.TimeSpent);
+
+                if (distinctUserIdsOnThisDay == 0)
+                {
+                    foreach (var log in dateGroup)
+                    {
+                        totalHours += log.TimeSpent * (1 + log.CustomParticipantCount);
+                    }
+                }
+                else
+                {
+                    totalHours += baseTimeSpent * (distinctUserIdsOnThisDay + customOuterCount);
+                }
+            }
+
+            return totalHours;
+        }
+    }
+
+    private decimal TotalManDays => TotalManHours / 8m;
+
+    // ✨ 智慧防呆的外包廠商成本統計 (同天同名取最大人數)
+    private Dictionary<string, decimal> ExternalContractorManDays
+    {
+        get
+        {
+            if (workOrder?.WorkLogs == null || !workOrder.WorkLogs.Any())
+                return new Dictionary<string, decimal>();
+
+            var logsByDate = workOrder.WorkLogs.GroupBy(l => l.LogDate.Date);
+            var contractorTotals = new Dictionary<string, decimal>();
+
+            foreach (var dateGroup in logsByDate)
+            {
+                var contractorsOnThisDay = dateGroup
+                    .Where(l => !string.IsNullOrWhiteSpace(l.CustomParticipants) && l.CustomParticipantCount > 0)
+                    .GroupBy(l => l.CustomParticipants!.Trim());
+
+                foreach (var contractorGroup in contractorsOnThisDay)
+                {
+                    string contractorName = contractorGroup.Key;
+                    int maxCountOnThisDay = contractorGroup.Max(l => l.CustomParticipantCount);
+                    decimal dayTimeSpent = contractorGroup.First().TimeSpent;
+                    decimal manDays = (maxCountOnThisDay * dayTimeSpent) / 8m;
+
+                    if (contractorTotals.ContainsKey(contractorName))
+                    {
+                        contractorTotals[contractorName] += manDays;
+                    }
+                    else
+                    {
+                        contractorTotals[contractorName] = manDays;
+                    }
+                }
+            }
+
+            return contractorTotals;
+        }
+    }
+
+    // ✨ 修正：燈箱照片說明優先顯示照片上傳時 key 的內容 (FileName)
     private List<WorkOrderPhoto> allLogPhotosAsWorkOrderPhotos =>
         allLogPhotos.Select(p => new WorkOrderPhoto
         {
             Id = p.Id,
             FilePath = p.FilePath,
-            Category = "日誌照片",
-            CustomNote = p.WorkLog?.LogDate.ToString("yyyy-MM-dd") ?? p.FileName
+            Category = $"日誌日期：{p.WorkLog?.LogDate.ToString("yyyy-MM-dd") ?? "未知"}",
+            CustomNote = !string.IsNullOrWhiteSpace(p.FileName) && p.FileName != p.FilePath ? p.FileName : "無照片說明"
         }).ToList();
 
     protected override async Task OnInitializedAsync()
@@ -197,10 +362,9 @@ else
                 }
             }
 
-            // ✨ [修正] 改用非同步建立 DbContext，避免執行緒阻塞
             using var context = await DbFactory.CreateDbContextAsync();
             workOrder = await context.WorkOrders
-              .AsSplitQuery() // ✨ [修正] 加入拆分查詢，防止多重 Include 導致查詢逾時崩潰
+              .AsSplitQuery()
               .AsNoTracking()
               .Where(w => w.Id == WorkOrderId)
               .Include(w => w.WorkLogs)
@@ -214,12 +378,11 @@ else
 
             if (workOrder != null)
             {
-                // ✨ [防呆修正] 確保 WorkLogs 不是 null
                 var logs = workOrder.WorkLogs ?? new List<WorkLog>();
                 sortedLogs = logs.OrderByDescending(log => log.LogDate).ToList();
 
                 allLogPhotos = sortedLogs
-                    .Where(log => log.Photos != null) // 確保 Photos 不是 null
+                    .Where(log => log.Photos != null)
                     .SelectMany(log => log.Photos!)
                     .OrderBy(p => p.WorkLog?.LogDate)
                     .ThenBy(p => p.Id)
@@ -228,7 +391,6 @@ else
         }
         catch (Exception ex)
         {
-            // ✨ [終極防護] 如果發生任何異常，把錯誤顯示在畫面上，絕不允許白畫面
             errorMessage = $"[{ex.GetType().Name}] {ex.Message}\n{ex.StackTrace}";
             _logger.LogError(ex, "載入日誌頁面時發生致命錯誤");
         }
@@ -244,19 +406,11 @@ else
         }
     }
 
-    // --- [NEW] 下載日誌照片的方法 ---
     private async Task DownloadLogPhotosAsync(int logId)
     {
-        // 這裡假設後端有一個 API 可以打包下載日誌照片
-        // 格式例如: /api/Download/WorkLogPhotos/{logId}
-        // 如果您還沒有這個 API，請參考下方的「補充：後端 API 實作建議」
-
         var downloadUrl = $"/api/Download/WorkLogPhotos/{logId}";
-
-        // 使用 JS 開啟新視窗進行下載，避免影響當前頁面
         await JSRuntime.InvokeVoidAsync("window.open", downloadUrl, "_blank");
     }
-    // --- [NEW END] ---
 
     private async Task DeleteLogAsync(int logId)
     {
@@ -268,7 +422,7 @@ else
             using var context = await DbFactory.CreateDbContextAsync();
             var logToDelete = await context.WorkLogs
               .Include(l => l.Photos)
-                    .FirstOrDefaultAsync(l => l.Id == logId);
+              .FirstOrDefaultAsync(l => l.Id == logId);
 
             if (logToDelete != null)
             {

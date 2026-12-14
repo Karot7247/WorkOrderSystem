@@ -37,6 +37,7 @@
 @inject ILogger<WorkOrderDetail> _logger
 @inject IWebHostEnvironment WebHostEnvironment
 @inject HttpClient Http
+@inject WorkOrderSystem.Services.DashboardNotifierService NotifierService
 
 <PageTitle>工單詳情</PageTitle>
 
@@ -80,7 +81,7 @@ else
                     <li><button type="button" class="dropdown-item py-2 fw-bold" @onclick='() => _navigationManager.NavigateTo($"/workorders/edit/{WorkOrderId}", true)'><i class="bi bi-pencil-fill text-secondary me-2"></i>編輯工單</button></li>
                 }
                 <li><hr class="dropdown-divider"></li>
-                <li><button type="button" class="dropdown-item py-2 fw-bold text-danger" @onclick="ExportToPdfAsync" disabled="@isGeneratingPdf"><i class="bi bi-file-pdf-fill me-2"></i>匯出 PDF</button></li>
+                <li><button type="button" class="dropdown-item py-2 fw-bold text-danger" @onclick="ExportToPdfAsync" disabled="@isGeneratingPdf"><i class="bi bi-file-pdf-fill me-2"></i>匯出竣工單 PDF</button></li>
             </ul>
         </div>
     </div>
@@ -106,30 +107,30 @@ else
                 <button type="button" class="btn btn-success shadow-sm fw-bold rounded-pill px-3" @onclick="OpenScheduleModal"><i class="bi bi-calendar-event"></i> 排程</button>
             }
             <button type="button" class="btn btn-info shadow-sm fw-bold text-dark rounded-pill px-3" @onclick='() => _navigationManager.NavigateTo($"/workorders/{WorkOrderId}/logs", true)'><i class="bi bi-journal-text"></i> 日誌</button>
-            @if (canEdit) 
-            { 
-                <button type="button" class="btn btn-secondary shadow-sm fw-bold rounded-pill px-3" @onclick='() => _navigationManager.NavigateTo($"/workorders/edit/{WorkOrderId}", true)'><i class="bi bi-pencil-fill"></i> 編輯</button> 
+            @if (canEdit)
+            {
+                <button type="button" class="btn btn-secondary shadow-sm fw-bold rounded-pill px-3" @onclick='() => _navigationManager.NavigateTo($"/workorders/edit/{WorkOrderId}", true)'><i class="bi bi-pencil-fill"></i> 編輯</button>
             }
             <button type="button" class="btn btn-danger shadow-sm fw-bold rounded-pill px-4" @onclick="ExportToPdfAsync" disabled="@isGeneratingPdf">
-                @if (isGeneratingPdf) 
-                { 
-                    <span class="spinner-border spinner-border-sm me-1"></span> <span>處理中...</span> 
-                } 
-                else 
-                { 
-                    <i class="bi bi-file-pdf-fill me-1"></i> <span>PDF</span> 
+                @if (isGeneratingPdf)
+                {
+                    <span class="spinner-border spinner-border-sm me-1"></span> <span>產生中...</span>
+                }
+                else
+                {
+                    <i class="bi bi-file-pdf-fill me-1"></i> <span>竣工單 PDF</span>
                 }
             </button>
         </div>
     </div>
 
-    @* --- 🌟 主內容區 --- *@
+    @* --- 🌟 主內容區 (內部作業檢視用) --- *@
     <div class="row g-4 app-content-padding">
-        
-        @* 📂 左側/上方 (基本資料與照片，PDF 匯出範圍) *@
+
+        @* 📂 左側/上方 (基本資料與照片) *@
         <div class="col-lg-8">
             <div id="workOrderSheet" class="d-flex flex-column gap-3 gap-lg-4">
-                
+
                 @* 📌 基本資訊卡片 *@
                 <div class="card border-0 shadow-sm edge-to-edge-mobile">
                     <div class="card-header bg-white border-bottom-0 pt-3 pt-lg-4 px-3 px-lg-4">
@@ -149,9 +150,9 @@ else
                                         var end = workOrder.ScheduledEndDate.Value.ToString("yyyy-MM-dd");
                                         <span class="fw-bold text-success fs-5">@(start == end ? start : $"{start} ~ {end}")</span>
                                     }
-                                    else 
-                                    { 
-                                        <span class="text-muted">尚未排程</span> 
+                                    else
+                                    {
+                                        <span class="text-muted">尚未排程</span>
                                     }
                                 </div>
                             </div>
@@ -162,21 +163,46 @@ else
                                     <a href="tel:@workOrder.ContactPhone" class="text-primary fw-bold text-decoration-none d-block mt-1"><i class="bi bi-telephone-fill me-1"></i>@(workOrder.ContactPhone ?? "N/A")</a>
                                 </div>
                             </div>
+                            <div class="col-sm-6">
+                                <div class="p-3 bg-light rounded-3 border h-100">
+                                    <small class="text-muted d-block fw-bold mb-1"><i class="bi bi-cash-stack me-1"></i>現場報價與收款</small>
+                                    @if (workOrder.OnSiteQuoteAmount.HasValue && workOrder.OnSiteQuoteAmount.Value > 0)
+                                    {
+                                        <div class="fw-bold text-dark fs-5">$@workOrder.OnSiteQuoteAmount.Value.ToString("N0")</div>
+                                        <span class="badge @(workOrder.IsAmountCollected ? "bg-success" : "bg-warning text-dark") mt-1">
+                                            <i class="bi @(workOrder.IsAmountCollected ? "bi-check-circle-fill" : "bi-hourglass-split") me-1"></i>
+                                            @(workOrder.IsAmountCollected ? "已收取" : "未收取")
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">無現場報價</span>
+                                        <span class="badge bg-secondary ms-1">@(workOrder.IsAmountCollected ? "已收取" : "未收取")</span>
+                                    }
+                                </div>
+                            </div>
+                            <div class="col-sm-6">
+                                <div class="p-3 bg-light rounded-3 border h-100">
+                                    <small class="text-muted d-block fw-bold mb-1"><i class="bi bi-person-badge me-1"></i>申請人</small>
+                                    <div class="fw-bold text-dark">@RequesterDisplayName</div>
+                                    <small class="text-muted d-block mt-1">建立：@workOrder.CreatedAt.ToString("yyyy/MM/dd HH:mm")</small>
+                                </div>
+                            </div>
                             <div class="col-12">
                                 <div class="p-3 bg-light rounded-3 border">
                                     <small class="text-muted d-block fw-bold mb-1"><i class="bi bi-geo-alt-fill me-1"></i>施工地址</small>
-                                    @if (string.IsNullOrWhiteSpace(workOrder.Address)) 
-                                    { 
-                                        <span class="text-muted">N/A</span> 
+                                    @if (string.IsNullOrWhiteSpace(workOrder.Address))
+                                    {
+                                        <span class="text-muted">N/A</span>
                                     }
                                     else
                                     {
                                         <a href="@($"https://www.google.com/maps/search/?api=1&query={WebUtility.UrlEncode(workOrder.Address)}")" target="_blank" class="fw-bold text-dark text-decoration-none d-block">
                                             @workOrder.Address <i class="bi bi-box-arrow-up-right text-primary ms-1"></i>
                                         </a>
-                                        @if (!string.IsNullOrEmpty(workOrder.SurveyAddress)) 
-                                        { 
-                                            <div class="text-muted mt-2 pt-2 border-top small"><i class="bi bi-geo"></i> 座標：@workOrder.SurveyAddress</div> 
+                                        @if (!string.IsNullOrEmpty(workOrder.SurveyAddress))
+                                        {
+                                            <div class="text-muted mt-2 pt-2 border-top small"><i class="bi bi-geo"></i> 座標：@workOrder.SurveyAddress</div>
                                         }
                                     }
                                 </div>
@@ -199,7 +225,7 @@ else
                         @if (!isManagementView)
                         {
                             <div class="mt-4">
-                                <h6 class="fw-bold text-secondary mb-2"><i class="bi bi-people-fill me-1"></i>團隊成員</h6>
+                                <h6 class="fw-bold text-secondary mb-2"><i class="bi bi-people-fill me-1"></i>施工人員</h6>
                                 <div class="d-flex flex-wrap gap-2">
                                     @foreach (var a in workOrder.Assignments.OrderByDescending(a => a.IsPrimary))
                                     {
@@ -219,11 +245,11 @@ else
                         <h5 class="fw-bold text-success mb-0"><i class="bi bi-tools me-2"></i>回報與照片庫</h5>
                     </div>
                     <div class="card-body px-3 px-lg-4 pb-4">
-                        
+
                         <div class="p-3 bg-success bg-opacity-10 border border-success border-opacity-25 rounded-3 mb-4" style="font-size: 1.05rem; line-height: 1.6;">
-                            @if (string.IsNullOrEmpty(workOrder.EngineerNotes)) 
-                            { 
-                                <span class="text-muted">尚未填寫回報內容</span> 
+                            @if (string.IsNullOrEmpty(workOrder.EngineerNotes))
+                            {
+                                <span class="text-muted">尚未填寫回報內容</span>
                             }
                             else
                             {
@@ -237,19 +263,36 @@ else
                                             <a href="@($"https://www.google.com/maps/search/?api=1&query={System.Net.WebUtility.UrlEncode(address)}")" target="_blank" @onclick:stopPropagation="true" class="text-decoration-none fw-bold text-primary">@address</a>
                                         </div>
                                     }
-                                    else 
-                                    { 
-                                        <div style="min-height: 1.5rem;">@line</div> 
+                                    else
+                                    {
+                                        <div style="min-height: 1.5rem;">@line</div>
                                     }
                                 }
                             }
                         </div>
 
-                        @if (!string.IsNullOrEmpty(workOrder.ClientSignature))
+                        @* ✨ 客戶簽收與經手收取人簽名並排顯示區 *@
+                        @if (!string.IsNullOrEmpty(workOrder.ClientSignature) || !string.IsNullOrEmpty(workOrder.CollectorSignature))
                         {
-                            <div class="mb-4 text-center p-3 bg-light rounded-3 border">
-                                <h6 class="text-secondary fw-bold mb-2">客戶簽收確認</h6>
-                                <img src="@workOrder.ClientSignature" class="img-fluid bg-white p-2 rounded shadow-sm" style="max-height: 100px;" alt="客戶簽名" />
+                            <div class="row g-3 mb-4">
+                                @if (!string.IsNullOrEmpty(workOrder.ClientSignature))
+                                {
+                                    <div class="@(string.IsNullOrEmpty(workOrder.CollectorSignature) ? "col-12" : "col-sm-6")">
+                                        <div class="text-center p-3 bg-light rounded-3 border h-100">
+                                            <h6 class="text-secondary fw-bold mb-2"><i class="bi bi-person-check me-1"></i>客戶簽收確認</h6>
+                                            <img src="@workOrder.ClientSignature" class="img-fluid bg-white p-2 rounded shadow-sm" style="max-height: 100px;" alt="客戶簽名" />
+                                        </div>
+                                    </div>
+                                }
+                                @if (!string.IsNullOrEmpty(workOrder.CollectorSignature))
+                                {
+                                    <div class="@(string.IsNullOrEmpty(workOrder.ClientSignature) ? "col-12" : "col-sm-6")">
+                                        <div class="text-center p-3 bg-light rounded-3 border border-success border-opacity-50 h-100">
+                                            <h6 class="text-success fw-bold mb-2"><i class="bi bi-cash-coin me-1"></i>經手收取人簽名</h6>
+                                            <img src="@workOrder.CollectorSignature" class="img-fluid bg-white p-2 rounded shadow-sm" style="max-height: 100px;" alt="收取人簽名" />
+                                        </div>
+                                    </div>
+                                }
                             </div>
                         }
 
@@ -287,18 +330,18 @@ else
                                                                 <img src="@photo.FilePath" class="img-fluid w-100 h-100 object-fit-cover" style="aspect-ratio: 1/1;" alt="@photo.Category" />
                                                             </button>
                                                         }
-                                                        
+
                                                         @if (isPartOfAssignmentTeam && workOrder.Status != "已完成")
                                                         {
-                                                            <button type="button" class="btn btn-danger position-absolute top-0 end-0 m-1 shadow-sm d-flex align-items-center justify-content-center" 
-                                                                    @onclick="() => DeletePhotoAsync(photo.Id)" 
-                                                                    @onclick:stopPropagation="true" 
+                                                            <button type="button" class="btn btn-danger position-absolute top-0 end-0 m-1 shadow-sm d-flex align-items-center justify-content-center"
+                                                                    @onclick="() => DeletePhotoAsync(photo.Id)"
+                                                                    @onclick:stopPropagation="true"
                                                                     @onclick:preventDefault="true"
                                                                     style="z-index: 10; width: 36px; height: 36px; border-radius: 50%; padding: 0; opacity: 0.9;">
                                                                 <i class="bi bi-trash-fill fs-6"></i>
                                                             </button>
                                                         }
-                                                        
+
                                                         <div class="position-absolute bottom-0 start-0 w-100 p-1 bg-dark bg-opacity-75 text-white text-center small pointer-events-none" style="font-size: 0.75rem;">
                                                             @photo.Category
                                                         </div>
@@ -337,18 +380,18 @@ else
                                                                 <img src="@photo.FilePath" class="img-fluid w-100 h-100 object-fit-cover" style="aspect-ratio: 1/1;" alt="@photo.Category" />
                                                             </button>
                                                         }
-                                                        
+
                                                         @if (isPartOfAssignmentTeam && workOrder.Status != "已完成")
                                                         {
-                                                            <button type="button" class="btn btn-danger position-absolute top-0 end-0 m-1 shadow-sm d-flex align-items-center justify-content-center" 
-                                                                    @onclick="() => DeletePhotoAsync(photo.Id)" 
-                                                                    @onclick:stopPropagation="true" 
+                                                            <button type="button" class="btn btn-danger position-absolute top-0 end-0 m-1 shadow-sm d-flex align-items-center justify-content-center"
+                                                                    @onclick="() => DeletePhotoAsync(photo.Id)"
+                                                                    @onclick:stopPropagation="true"
                                                                     @onclick:preventDefault="true"
                                                                     style="z-index: 10; width: 36px; height: 36px; border-radius: 50%; padding: 0; opacity: 0.9;">
                                                                 <i class="bi bi-trash-fill fs-6"></i>
                                                             </button>
                                                         }
-                                                        
+
                                                         <div class="position-absolute bottom-0 start-0 w-100 p-1 bg-dark bg-opacity-75 text-white text-center small pointer-events-none" style="font-size: 0.75rem;">
                                                             @photo.Category
                                                         </div>
@@ -387,18 +430,18 @@ else
                                                                 <img src="@photo.FilePath" class="img-fluid w-100 h-100 object-fit-cover" style="aspect-ratio: 1/1;" alt="@photo.Category" />
                                                             </button>
                                                         }
-                                                        
+
                                                         @if (isPartOfAssignmentTeam && workOrder.Status != "已完成")
                                                         {
-                                                            <button type="button" class="btn btn-danger position-absolute top-0 end-0 m-1 shadow-sm d-flex align-items-center justify-content-center" 
-                                                                    @onclick="() => DeletePhotoAsync(photo.Id)" 
-                                                                    @onclick:stopPropagation="true" 
+                                                            <button type="button" class="btn btn-danger position-absolute top-0 end-0 m-1 shadow-sm d-flex align-items-center justify-content-center"
+                                                                    @onclick="() => DeletePhotoAsync(photo.Id)"
+                                                                    @onclick:stopPropagation="true"
                                                                     @onclick:preventDefault="true"
                                                                     style="z-index: 10; width: 36px; height: 36px; border-radius: 50%; padding: 0; opacity: 0.9;">
                                                                 <i class="bi bi-trash-fill fs-6"></i>
                                                             </button>
                                                         }
-                                                        
+
                                                         <div class="position-absolute bottom-0 start-0 w-100 p-1 bg-dark bg-opacity-75 text-white text-center small pointer-events-none" style="font-size: 0.75rem;">
                                                             @photo.Category
                                                         </div>
@@ -413,7 +456,7 @@ else
                                     </div>
                                 }
 
-                                @* 4. 施工日誌紀錄區塊 (不顯示刪除按鈕) *@
+                                @* 4. 施工日誌紀錄區塊 *@
                                 @if (logDisplayPhotos.Any())
                                 {
                                     <div class="mb-4 bg-light p-3 rounded-4 border border-primary border-opacity-25">
@@ -437,7 +480,7 @@ else
                                                                 <img src="@photo.FilePath" class="img-fluid w-100 h-100 object-fit-cover" style="aspect-ratio: 1/1;" alt="@photo.Category" />
                                                             </button>
                                                         }
-                                                        
+
                                                         <div class="position-absolute bottom-0 start-0 w-100 p-1 bg-dark bg-opacity-75 text-white text-center small pointer-events-none" style="font-size: 0.75rem;">
                                                             @photo.Category
                                                         </div>
@@ -453,19 +496,11 @@ else
                                 }
                             }
                         </div>
-
-                        <div class="only-print text-center mt-4">
-                            @if (!string.IsNullOrEmpty(qrCodeAsBase64))
-                            {
-                                <img src="@qrCodeAsBase64" style="width: 150px; height: 150px;" alt="QR Code" />
-                                <p class="mt-2 fw-bold fs-6">掃描 QR Code 下載附件</p>
-                            }
-                        </div>
                     </div>
                 </div>
-            </div> @* end of #workOrderSheet *@
+            </div>
 
-            @* 📌 關聯報價單 (獨立在 PDF 之外) *@
+            @* 📌 關聯報價單 *@
             <div class="card border-0 shadow-sm edge-to-edge-mobile mt-4">
                 <div class="card-header bg-white border-bottom-0 pt-3 pt-lg-4 px-3 px-lg-4">
                     <h5 class="fw-bold text-info text-darken mb-0"><i class="bi bi-file-earmark-spreadsheet-fill me-2"></i>關聯報價單</h5>
@@ -521,7 +556,7 @@ else
         @* 📂 右側/下方 (操作專區 Action Center) *@
         <div class="col-lg-4" id="action-center">
             <div class="position-sticky" style="top: 100px; z-index: 10;">
-                
+
                 @if (isManagementView)
                 {
                     @if (isManager && (workOrder.Status == "待指派" || workOrder.Status == "已退回" || workOrder.Status == "處理中"))
@@ -617,7 +652,7 @@ else
 
                                 <EditForm Model="workOrder" OnValidSubmit="HandleCompletionSubmitAsync" FormName="CompletionForm">
                                     <DataAnnotationsValidator />
-                                    
+
                                     @if (myDrafts != null && myDrafts.Any())
                                     {
                                         <div class="bg-white p-3 rounded-3 shadow-sm border mb-4">
@@ -637,14 +672,14 @@ else
                                         <small class="fw-bold text-secondary d-block mb-2">客戶簽名</small>
                                         @if (string.IsNullOrEmpty(capturedSignatureData))
                                         {
-                                            <button type="button" class="btn btn-white w-100 shadow-sm border-dashed py-3 rounded-4 fw-bold text-primary" @onclick="OpenSignatureModal">
-                                                <i class="bi bi-pencil-square fs-3 d-block mb-1"></i> 點擊簽名
+                                            <button type="button" class="btn btn-white w-100 shadow-sm border-dashed py-3 rounded-4 fw-bold text-primary" @onclick='() => OpenSignatureModal("Client")'>
+                                                <i class="bi bi-pencil-square fs-3 d-block mb-1"></i> 點擊客戶簽名
                                             </button>
                                         }
                                         else
                                         {
                                             <div class="text-center border p-2 bg-white rounded-4 shadow-sm position-relative">
-                                                <img src="@capturedSignatureData" class="img-fluid" style="max-height: 80px;" alt="簽名" />
+                                                <img src="@capturedSignatureData" class="img-fluid" style="max-height: 80px;" alt="客戶簽名" />
                                                 <button type="button" class="btn btn-sm btn-danger position-absolute top-0 end-0 m-1 rounded-circle" @onclick="() => capturedSignatureData = null"><i class="bi bi-x"></i></button>
                                             </div>
                                         }
@@ -653,6 +688,48 @@ else
                                     <div class="mb-4">
                                         <small class="fw-bold text-secondary d-block mb-2">施工備註內容</small>
                                         <InputTextArea class="form-control bg-white shadow-sm border-0 rounded-4" @bind-Value="workOrder.EngineerNotes" rows="5" placeholder="輸入維修狀況、使用料件..." />
+                                    </div>
+
+                                    @* ✨ 現場報價金額、收取與否、以及經手收取人簽名 *@
+                                    <div class="mb-4 bg-white p-3 rounded-4 shadow-sm border">
+                                        <small class="fw-bold text-secondary d-block mb-2"><i class="bi bi-cash-coin me-1 text-success"></i>現場報價與收款</small>
+                                        <div class="row g-2 align-items-center mb-3">
+                                            <div class="col-7">
+                                                <label class="form-label small text-muted mb-1">現場報價金額 (元)</label>
+                                                <div class="input-group input-group-sm">
+                                                    <span class="input-group-text">$</span>
+                                                    <InputNumber TValue="decimal?" class="form-control fw-bold" @bind-Value="workOrder.OnSiteQuoteAmount" placeholder="0" min="0" step="100" />
+                                                </div>
+                                            </div>
+                                            <div class="col-5">
+                                                <label class="form-label small text-muted d-block mb-1">收取與否</label>
+                                                <div class="form-check form-switch pt-1">
+                                                    <InputCheckbox id="isAmountCollectedSwitch" class="form-check-input" @bind-Value="workOrder.IsAmountCollected" />
+                                                    <label class="form-check-label fw-bold small @(workOrder.IsAmountCollected ? "text-success" : "text-secondary")" for="isAmountCollectedSwitch">
+                                                        @(workOrder.IsAmountCollected ? "已收取" : "未收取")
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div class="pt-2 border-top">
+                                            <small class="fw-bold text-secondary d-block mb-2">
+                                                <i class="bi bi-pen-fill me-1 text-success"></i>收取人簽名 <span class="text-muted fw-normal">(客戶留底依據)</span>
+                                            </small>
+                                            @if (string.IsNullOrEmpty(capturedCollectorSignatureData))
+                                            {
+                                                <button type="button" class="btn btn-light w-100 border-dashed py-2 rounded-3 fw-bold text-success" @onclick='() => OpenSignatureModal("Collector")'>
+                                                    <i class="bi bi-pencil-square me-1"></i> 點擊收取人簽名
+                                                </button>
+                                            }
+                                            else
+                                            {
+                                                <div class="text-center border p-2 bg-light rounded-3 position-relative">
+                                                    <img src="@capturedCollectorSignatureData" class="img-fluid bg-white rounded p-1" style="max-height: 75px;" alt="收取人簽名" />
+                                                    <button type="button" class="btn btn-sm btn-danger position-absolute top-0 end-0 m-1 rounded-circle" @onclick="() => capturedCollectorSignatureData = null"><i class="bi bi-x"></i></button>
+                                                </div>
+                                            }
+                                        </div>
                                     </div>
 
                                     <div class="mb-4">
@@ -699,7 +776,7 @@ else
                                     }
 
                                     @if (!string.IsNullOrEmpty(errorMessage)) { <div class="alert alert-danger py-2 px-3 small shadow-sm">@errorMessage</div> }
-                                    
+
                                     @if (isUploading)
                                     {
                                         <div class="mb-4">
@@ -737,6 +814,184 @@ else
         </div>
     </div>
 
+    @* ==================================================================== *@
+    @* 📄 專屬客戶留底：正式 A4 工程竣工驗收單 PDF 渲染畫布 (僅匯出時短暫掛載) *@
+    @* ==================================================================== *@
+    @if (isGeneratingPdf)
+    {
+        <div class="pdf-loading-overlay">
+            <div class="bg-white rounded-4 shadow-lg p-4 text-center" style="min-width: 280px;">
+                <div class="spinner-border text-primary mb-3" role="status" style="width: 2.5rem; height: 2.5rem;"></div>
+                <div class="fw-bold text-dark fs-5">正在產生工程竣工驗收單</div>
+                <div class="text-muted small mt-1">正在繪製 A4 正式單據與 QR Code，請稍候...</div>
+            </div>
+        </div>
+
+        <div class="pdf-render-stage">
+            <div id="workOrderPdfSheet" class="pdf-doc-container">
+                @* 1. 公司抬頭與文件標題 *@
+                <div class="pdf-header">
+                    <div class="pdf-brand">
+                        <div class="pdf-company-zh">觸發科技工程有限公司</div>
+                        <div class="pdf-company-en">TRIGGER TECHNOLOGY ENGINEERING CO., LTD.</div>
+                    </div>
+                    <div class="pdf-title-block">
+                        <div class="pdf-doc-title">工程竣工驗收單</div>
+                        <div class="pdf-doc-subtitle">COMPLETION & ACCEPTANCE REPORT</div>
+                    </div>
+                </div>
+
+                <div class="pdf-meta-bar">
+                    <span>單據編號：<strong>#@workOrder.Id.ToString("D6")</strong></span>
+                    <span>服務類別：<strong>@(string.IsNullOrWhiteSpace(workOrder.WorkOrderType) ? "工程服務" : workOrder.WorkOrderType)</strong></span>
+                    <span>施工日期：<strong>@ConstructionDate.ToString("yyyy / MM / dd")</strong></span>
+                </div>
+
+                @* 2. 客戶與案件基本資料表 *@
+                <div class="pdf-section">
+                    <div class="pdf-section-title">一、基本資料</div>
+                    <table class="pdf-info-table">
+                        <tbody>
+                            <tr>
+                                <th style="width: 16%;">客戶名稱</th>
+                                <td style="width: 38%;" class="fw-bold">@(string.IsNullOrWhiteSpace(workOrder.CustomerName) ? "—" : workOrder.CustomerName)</td>
+                                <th style="width: 16%;">施工日期</th>
+                                <td style="width: 30%;" class="fw-bold">@ConstructionDate.ToString("yyyy / MM / dd")</td>
+                            </tr>
+                            <tr>
+                                <th>案件名稱</th>
+                                <td colspan="3" class="fw-bold">@(string.IsNullOrWhiteSpace(workOrder.Title) ? "—" : workOrder.Title)</td>
+                            </tr>
+                            <tr>
+                                <th>聯絡人員</th>
+                                <td>@(string.IsNullOrWhiteSpace(workOrder.ContactPerson) ? "—" : workOrder.ContactPerson)</td>
+                                <th>聯絡電話</th>
+                                <td>@(string.IsNullOrWhiteSpace(workOrder.ContactPhone) ? "—" : workOrder.ContactPhone)</td>
+                            </tr>
+                            <tr>
+                                <th>施工地址</th>
+                                <td colspan="3">@(string.IsNullOrWhiteSpace(workOrder.Address) ? "—" : workOrder.Address)</td>
+                            </tr>
+                            <tr>
+                                <th>施工人員</th>
+                                <td colspan="3">@ConstructionPersonnelDisplay</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                @* 3. 報修需求與施工處理內容 *@
+                <div class="pdf-section">
+                    <div class="pdf-section-title">二、服務內容與施工處理紀錄</div>
+                    <table class="pdf-content-table">
+                        <tbody>
+                            <tr>
+                                <th style="width: 16%;">需求／報修說明</th>
+                                <td class="pdf-prewrap">@(string.IsNullOrWhiteSpace(workOrder.Description) ? "—" : workOrder.Description)</td>
+                            </tr>
+                            <tr>
+                                <th>施工與處理內容</th>
+                                <td class="pdf-prewrap pdf-notes-cell">@(string.IsNullOrWhiteSpace(workOrder.EngineerNotes) ? "（無額外補充說明）" : workOrder.EngineerNotes)</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                @* 4. 現場報價與收款確認 *@
+                <div class="pdf-section pdf-avoid-break">
+                    <div class="pdf-section-title">三、現場費用與收款確認</div>
+                    <div class="pdf-finance-box">
+                        <div class="pdf-finance-col">
+                            <span class="pdf-finance-label">現場報價金額</span>
+                            @if (workOrder.OnSiteQuoteAmount.HasValue && workOrder.OnSiteQuoteAmount.Value > 0)
+                            {
+                                <span class="pdf-finance-amount">NT$ @workOrder.OnSiteQuoteAmount.Value.ToString("N0")</span>
+                            }
+                            else
+                            {
+                                <span class="pdf-finance-none">無現場另行報價（依專案報價單結算）</span>
+                            }
+                        </div>
+                        <div class="pdf-finance-status">
+                            <span class="pdf-finance-label">收款狀態</span>
+                            @if (workOrder.IsAmountCollected)
+                            {
+                                <span class="pdf-badge-collected">✓ 款項已收訖</span>
+                            }
+                            else if (workOrder.OnSiteQuoteAmount.HasValue && workOrder.OnSiteQuoteAmount.Value > 0)
+                            {
+                                <span class="pdf-badge-uncollected">尚未收取／另行請款</span>
+                            }
+                            else
+                            {
+                                <span class="pdf-badge-neutral">無現場收款</span>
+                            }
+                        </div>
+                    </div>
+                </div>
+
+                @* 5. 驗收與收款簽署區 *@
+                <div class="pdf-section pdf-avoid-break">
+                    <div class="pdf-section-title">四、竣工驗收與簽署確認</div>
+                    <div class="pdf-signature-grid">
+                        <div class="pdf-sig-box">
+                            <div class="pdf-sig-header">客戶驗收簽章</div>
+                            <div class="pdf-sig-canvas">
+                                @if (!string.IsNullOrEmpty(EffectiveClientSignature))
+                                {
+                                    <img src="@EffectiveClientSignature" class="pdf-sig-img" alt="客戶簽名" />
+                                }
+                                else
+                                {
+                                    <span class="pdf-sig-placeholder">客戶簽名確認處</span>
+                                }
+                            </div>
+                            <div class="pdf-sig-footer">驗收日期：@ConstructionDate.ToString("yyyy / MM / dd")</div>
+                        </div>
+
+                        <div class="pdf-sig-box @(workOrder.IsAmountCollected || !string.IsNullOrEmpty(EffectiveCollectorSignature) ? "pdf-sig-box-collector" : "")">
+                            <div class="pdf-sig-header">
+                                @(workOrder.IsAmountCollected || !string.IsNullOrEmpty(EffectiveCollectorSignature) || (workOrder.OnSiteQuoteAmount.HasValue && workOrder.OnSiteQuoteAmount.Value > 0)
+                                    ? "經手收取人簽章"
+                                    : "施工人員簽章")
+                            </div>
+                            <div class="pdf-sig-canvas">
+                                @if (!string.IsNullOrEmpty(EffectiveCollectorSignature))
+                                {
+                                    <img src="@EffectiveCollectorSignature" class="pdf-sig-img" alt="經手收取人簽名" />
+                                }
+                                else
+                                {
+                                    <span class="pdf-sig-placeholder">經手人員簽名處</span>
+                                }
+                            </div>
+                            <div class="pdf-sig-footer">簽署日期：@ConstructionDate.ToString("yyyy / MM / dd")</div>
+                        </div>
+                    </div>
+                </div>
+
+                @* 6. QR Code 數位附件與施工照片查閱 (防止跨頁切開) *@
+                @if (!string.IsNullOrEmpty(qrCodeAsBase64))
+                {
+                    <div class="pdf-qr-banner pdf-avoid-break">
+                        <div class="pdf-qr-frame">
+                            <img src="@qrCodeAsBase64" class="pdf-qr-img" alt="QR Code" />
+                        </div>
+                        <div class="pdf-qr-info">
+                            <div class="pdf-qr-title">線上查閱施工照片與電子竣工留底</div>
+                            <div class="pdf-qr-desc">
+                                請使用手機相機掃描左側 QR Code，即可檢視或下載本案完整施工前後照片紀錄及電子版竣工驗收單。
+                            </div>
+                            <div class="pdf-qr-meta">
+                                案件編號：#@workOrder.Id.ToString("D6") ｜ 文件產出：@DateTime.Now.ToString("yyyy/MM/dd HH:mm") ｜ 觸發科技工程有限公司
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
     @* --- 📱 手機版底部懸浮按鈕 (Sticky Bottom Action Bar) --- *@
     @if (IsAnyActionAvailable())
     {
@@ -748,10 +1003,15 @@ else
         </div>
     }
 
-    @* --- MODALS (簽名板) --- *@
+    @* --- MODALS (共用簽名板：支援客戶簽名與收取人簽名) --- *@
     <div class="modal fade signature-modal" id="signatureModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-centered">
             <div class="modal-content shadow-lg border-0 rounded-4">
+                <div class="modal-header @(signatureTarget == "Collector" ? "bg-success text-white" : "bg-primary text-white") px-4 py-2 border-0 rounded-top-4">
+                    <h6 class="modal-title fw-bold mb-0">
+                        <i class="bi bi-pen-fill me-2"></i>@(signatureTarget == "Collector" ? "請「收取人」於下方簽名（客戶留底憑證）" : "請「客戶」於下方簽名確認")
+                    </h6>
+                </div>
                 <div class="modal-body p-0">
                     <SignaturePad @ref="signaturePadComponent" Module="signatureModule" OnConfirm="ConfirmSignature" OnCancel="CancelSignature" />
                 </div>
@@ -806,15 +1066,14 @@ else
     </div>
 
     <PdfPreviewModal IsVisible="isPdfModalVisible" Base64Data="@pdfPreviewBase64Data" FileName="@pdfPreviewFileName" OnClose="() => isPdfModalVisible = false" />
-    
-    @if (isGalleryVisible) 
-    { 
-        <PhotoGallery Photos="orderedPhotos" StartIndex="galleryStartIndex" IsVisible="isGalleryVisible" OnClose="() => isGalleryVisible = false" /> 
+
+    @if (isGalleryVisible)
+    {
+        <PhotoGallery Photos="orderedPhotos" StartIndex="galleryStartIndex" IsVisible="isGalleryVisible" OnClose="() => isGalleryVisible = false" />
     }
 }
 
 <style>
-    /* 📱 APP 風格行動版優化 */
     @@media (max-width: 991.98px) {
         .edge-to-edge-mobile {
             margin-left: -0.5rem;
@@ -824,20 +1083,364 @@ else
             border-right: 0;
         }
         .app-content-padding {
-            padding-bottom: 90px; /* 避免內容被底部 Sticky Bar 擋住 */
+            padding-bottom: 90px;
         }
     }
-    
+
     .border-dashed { border: 2px dashed #dee2e6 !important; }
     .pointer-events-none { pointer-events: none; }
     .photo-thumbnail-btn { padding: 0; border: none; background: none; transition: transform 0.2s; border-radius: 0.5rem; overflow: hidden; }
     .photo-thumbnail-btn:hover { transform: scale(1.03); z-index: 2; box-shadow: 0 5px 15px rgba(0,0,0,0.2); }
+
+    /* ==================================================================== */
+    /* 📄 正式工程竣工驗收單 PDF 專用樣式 (商務深藍 Slate Navy 配色)          */
+    /* ==================================================================== */
+    .pdf-loading-overlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.72);
+        z-index: 2050;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        backdrop-filter: blur(2px);
+    }
+
+    .pdf-render-stage {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 680px;
+        min-width: 680px;
+        background: #ffffff;
+        z-index: 1990;
+        padding: 0;
+        margin: 0;
+        box-sizing: border-box;
+    }
+
+    .pdf-doc-container,
+    .pdf-doc-container * {
+        box-sizing: border-box;
+    }
+
+    .pdf-doc-container {
+        width: 100%;
+        max-width: 680px;
+        margin: 0 auto;
+        padding: 0 2px;
+        background: #ffffff;
+        color: #1e293b;
+        font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif;
+        font-size: 13px;
+        line-height: 1.5;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .pdf-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        padding-bottom: 12px;
+        border-top: 4px solid #1b365d;
+        border-bottom: 2px solid #1b365d;
+        padding-top: 12px;
+        margin-bottom: 8px;
+    }
+
+    .pdf-company-zh {
+        font-size: 18px;
+        font-weight: 800;
+        color: #1b365d;
+        letter-spacing: 1px;
+    }
+
+    .pdf-company-en {
+        font-size: 9.5px;
+        font-weight: 600;
+        color: #64748b;
+        letter-spacing: 0.6px;
+        margin-top: 2px;
+    }
+
+    .pdf-title-block {
+        text-align: right;
+    }
+
+    .pdf-doc-title {
+        font-size: 21px;
+        font-weight: 800;
+        color: #1b365d;
+        letter-spacing: 2px;
+        margin-right: -2px;
+        line-height: 1.2;
+    }
+
+    .pdf-doc-subtitle {
+        font-size: 9px;
+        font-weight: 700;
+        color: #2b6cb0;
+        letter-spacing: 1px;
+        margin-right: -1px;
+        margin-top: 3px;
+    }
+
+    .pdf-meta-bar {
+        display: flex;
+        justify-content: space-between;
+        background: #f1f5f9;
+        border: 1px solid #cbd5e1;
+        border-radius: 4px;
+        padding: 6px 12px;
+        font-size: 12px;
+        color: #334155;
+        margin-bottom: 14px;
+    }
+
+    .pdf-section {
+        margin-bottom: 14px;
+    }
+
+    .pdf-section-title {
+        font-size: 13.5px;
+        font-weight: 700;
+        color: #1b365d;
+        border-left: 4px solid #1b365d;
+        padding-left: 8px;
+        margin-bottom: 7px;
+        letter-spacing: 0.5px;
+    }
+
+    .pdf-info-table,
+    .pdf-content-table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+    }
+
+    .pdf-info-table th,
+    .pdf-info-table td,
+    .pdf-content-table th,
+    .pdf-content-table td {
+        border: 1px solid #cbd5e1;
+        padding: 7px 10px;
+        vertical-align: middle;
+        word-wrap: break-word;
+    }
+
+    .pdf-info-table th,
+    .pdf-content-table th {
+        background-color: #f8fafc;
+        color: #334155;
+        font-weight: 700;
+        text-align: left;
+        font-size: 12.5px;
+    }
+
+    .pdf-content-table th {
+        vertical-align: top;
+        padding-top: 9px;
+    }
+
+    .pdf-prewrap {
+        white-space: pre-wrap;
+        line-height: 1.55;
+        color: #0f172a;
+    }
+
+    .pdf-notes-cell {
+        min-height: 68px;
+        background-color: #ffffff;
+    }
+
+    .pdf-finance-box {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border: 1px solid #cbd5e1;
+        background: #f8fafc;
+        border-radius: 6px;
+        padding: 10px 14px;
+    }
+
+    .pdf-finance-col,
+    .pdf-finance-status {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .pdf-finance-label {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: #475569;
+    }
+
+    .pdf-finance-amount {
+        font-size: 18px;
+        font-weight: 800;
+        color: #0f172a;
+    }
+
+    .pdf-finance-none {
+        font-size: 12.5px;
+        color: #64748b;
+    }
+
+    .pdf-badge-collected {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 4px;
+        background: #dcfce7;
+        color: #166534;
+        border: 1px solid #86efac;
+        font-weight: 700;
+        font-size: 12px;
+    }
+
+    .pdf-badge-uncollected {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 4px;
+        background: #fef3c7;
+        color: #92400e;
+        border: 1px solid #fcd34d;
+        font-weight: 700;
+        font-size: 12px;
+    }
+
+    .pdf-badge-neutral {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 4px;
+        background: #e2e8f0;
+        color: #475569;
+        font-weight: 600;
+        font-size: 12px;
+    }
+
+    .pdf-signature-grid {
+        display: flex;
+        gap: 14px;
+    }
+
+    .pdf-sig-box {
+        flex: 1;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        overflow: hidden;
+        background: #ffffff;
+    }
+
+    .pdf-sig-box-collector {
+        border-color: #94a3b8;
+    }
+
+    .pdf-sig-header {
+        background: #f1f5f9;
+        color: #1b365d;
+        font-weight: 700;
+        font-size: 12.5px;
+        padding: 6px 10px;
+        border-bottom: 1px solid #cbd5e1;
+        text-align: center;
+    }
+
+    .pdf-sig-canvas {
+        height: 92px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 6px 10px;
+        background: #ffffff;
+    }
+
+    .pdf-sig-img {
+        max-height: 80px;
+        max-width: 100%;
+        object-fit: contain;
+    }
+
+    .pdf-sig-placeholder {
+        color: #cbd5e1;
+        font-size: 12px;
+        letter-spacing: 2px;
+        border-bottom: 1px dashed #cbd5e1;
+        padding-bottom: 4px;
+        width: 70%;
+        text-align: center;
+    }
+
+    .pdf-sig-footer {
+        background: #f8fafc;
+        border-top: 1px solid #e2e8f0;
+        padding: 5px 10px;
+        font-size: 11px;
+        color: #64748b;
+        text-align: right;
+    }
+
+    .pdf-qr-banner {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        margin-top: 14px;
+        padding: 12px 14px;
+        border: 1px solid #cbd5e1;
+        border-top: 2px solid #1b365d;
+        border-radius: 6px;
+        background: #f8fafc;
+    }
+
+    .pdf-qr-frame {
+        flex-shrink: 0;
+        background: #ffffff;
+        padding: 5px;
+        border: 1px solid #cbd5e1;
+        border-radius: 4px;
+    }
+
+    .pdf-qr-img {
+        width: 88px;
+        height: 88px;
+        display: block;
+    }
+
+    .pdf-qr-info {
+        flex: 1;
+    }
+
+    .pdf-qr-title {
+        font-size: 13.5px;
+        font-weight: 800;
+        color: #1b365d;
+        margin-bottom: 4px;
+    }
+
+    .pdf-qr-desc {
+        font-size: 11.5px;
+        color: #475569;
+        line-height: 1.5;
+        margin-bottom: 6px;
+    }
+
+    .pdf-qr-meta {
+        font-size: 10.5px;
+        color: #64748b;
+        border-top: 1px dashed #cbd5e1;
+        padding-top: 5px;
+    }
+
+    .pdf-avoid-break {
+        page-break-inside: avoid !important;
+        break-inside: avoid !important;
+    }
 </style>
 
 @code {
-    [Parameter] 
+    [Parameter]
     public int WorkOrderId { get; set; }
-    
+
     private const int MaxAllowedFiles = 100;
 
     private WorkOrder? workOrder;
@@ -848,7 +1451,7 @@ else
     private bool isSupervisor = false;
     private bool isPrimaryAssignee = false;
     private bool isPartOfAssignmentTeam = false;
-    
+
     private string? errorMessage;
     private bool isGeneratingPdf = false;
     private bool isGalleryVisible = false;
@@ -859,23 +1462,28 @@ else
     private int filesUploaded = 0;
     private int totalFilesToProcess = 0;
     private int filesProcessed = 0;
-    
+
     private ActionModel actionModel = new();
     private AssignmentFormModel assignmentFormModel = new();
     private ScheduleFormModel scheduleFormModel = new();
     private bool isEditingAssignment = false;
+
+    // ✨ 簽名狀態變數：支援「客戶簽名」與「收取人簽名」共用同一組簽名板模組
+    private string signatureTarget = "Client"; // "Client" 或 "Collector"
     private string? capturedSignatureData;
-    
+    private string? capturedCollectorSignatureData;
+    private DateTime? latestSignatureTimestamp;
+
     private List<PreviewPhoto> previewPhotos = new();
     private List<WorkOrderPhoto> orderedPhotos = new();
     private List<WorkOrderPhoto> requestPhotos = new();
     private List<WorkOrderPhoto> processPhotos = new();
     private List<WorkOrderPhoto> logDisplayPhotos = new();
     private List<WorkOrderPhoto> completionPhotos = new();
-    
+
     private string? qrCodeAsBase64;
     private static readonly string[] AllowedImageTypes = { "image/jpeg", "image/png", "image/webp" };
-    
+
     private List<QuotationSelectItem>? availableQuotations;
     private bool filterQuotationsByCustomer = true;
     private bool isLoadingQuotations = false;
@@ -890,7 +1498,7 @@ else
     private string? pdfPreviewFileName;
     private string? selectedQuotationFileNameForEdit;
     private string? contactInfoMessage;
-    
+
     private int selectedQuotationYear;
     private List<int> quotationYearOptions = new();
     private bool isReadingContactInfo = false;
@@ -898,18 +1506,107 @@ else
     private SignaturePad? signaturePadComponent;
     private IJSObjectReference? signatureModule;
     private IJSObjectReference? pdfModule;
-    
+
     private bool isLoadingConflicts = false;
     private bool isSavingSchedule = false;
     private List<WorkOrder>? conflictingOrders;
     private DateTime _lastCheckedStartDate;
     private DateTime _lastCheckedEndDate;
     private string? scheduleErrorMessage;
-    
+
     private bool isManagementView = true;
     private string loadingStatus = "準備載入...";
     private string detailedLog = "";
     private bool isDebugMode = true;
+
+    // ✨ 統一取得對外公開基底網址，並自動過濾誤帶的內部監聽埠號 7209
+    private string GetPublicBaseUrl()
+    {
+        var rawUrl = Configuration["ApplicationSettings:BaseUrl"];
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            rawUrl = _navigationManager.BaseUri;
+        }
+
+        if (Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out var uri))
+        {
+            var builder = new UriBuilder(uri);
+            if (builder.Port == 7209 && !builder.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+            {
+                builder.Port = -1;
+            }
+            return builder.Uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+        }
+
+        return rawUrl.Trim().TrimEnd('/');
+    }
+
+    // ✨ PDF 專用計算屬性：優先呈現最新簽名（含尚未存檔前的即時簽名）
+    private string? EffectiveClientSignature =>
+        !string.IsNullOrEmpty(capturedSignatureData) ? capturedSignatureData : workOrder?.ClientSignature;
+
+    private string? EffectiveCollectorSignature =>
+        !string.IsNullOrEmpty(capturedCollectorSignatureData) ? capturedCollectorSignatureData : workOrder?.CollectorSignature;
+
+    // ✨ PDF 專用施工人員顯示字串（以頓號分隔）
+    private string ConstructionPersonnelDisplay
+    {
+        get
+        {
+            if (workOrder?.Assignments == null || !workOrder.Assignments.Any())
+                return "—";
+
+            var names = workOrder.Assignments
+                .OrderByDescending(a => a.IsPrimary)
+                .Select(a => a.User?.FullName)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Distinct()
+                .ToList();
+
+            return names.Any() ? string.Join("、", names) : "—";
+        }
+    }
+
+    // ✨ PDF 專用施工日期：依序取用 簽名時間 -> 最後儲存進度/回報歷程時間 -> 完工時間 -> 日誌日期 -> 最後更新時間
+    private DateTime ConstructionDate
+    {
+        get
+        {
+            if (latestSignatureTimestamp.HasValue)
+                return latestSignatureTimestamp.Value;
+
+            if (workOrder == null)
+                return DateTime.Today;
+
+            var latestProgressLog = workOrder.Logs?
+                .Where(l => !string.IsNullOrEmpty(l.Action) &&
+                            (l.Action.Contains("簽名") ||
+                             l.Action.Contains("工程師回報完成") ||
+                             l.Action.Contains("更新回報") ||
+                             l.Action.Contains("工程師更新紀錄")))
+                .OrderByDescending(l => l.Timestamp)
+                .FirstOrDefault();
+
+            if (latestProgressLog != null && latestProgressLog.Timestamp > DateTime.MinValue)
+                return latestProgressLog.Timestamp;
+
+            if (workOrder.CompletedAt.HasValue)
+                return workOrder.CompletedAt.Value;
+
+            var latestWorkLog = workOrder.WorkLogs?
+                .OrderByDescending(wl => wl.LogDate)
+                .FirstOrDefault();
+
+            if (latestWorkLog != null && latestWorkLog.LogDate > DateTime.MinValue)
+                return latestWorkLog.LogDate;
+
+            DateTime? updatedAt = workOrder.UpdatedAt;
+            if (updatedAt.HasValue && updatedAt.Value > DateTime.MinValue)
+                return updatedAt.Value;
+
+            return workOrder.CreatedAt > DateTime.MinValue ? workOrder.CreatedAt : DateTime.Today;
+        }
+    }
 
     private void GoBack()
     {
@@ -939,7 +1636,7 @@ else
     }
 
     private string RequesterDisplayName => !string.IsNullOrEmpty(workOrder?.LineRequesterDisplayName) ? $"{workOrder.LineRequesterDisplayName} (LINE)" : workOrder?.Requester?.FullName ?? "N/A";
-    
+
     private string? RejectionReason
     {
         get
@@ -952,34 +1649,34 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        var sw = Stopwatch.StartNew(); 
+        var sw = Stopwatch.StartNew();
         var stepSw = Stopwatch.StartNew();
         try
         {
-            loadingStatus = "正在建立資料庫連線..."; 
-            StateHasChanged(); 
+            loadingStatus = "正在建立資料庫連線...";
+            StateHasChanged();
             await Task.Delay(1);
-            
+
             using var scope = ScopeFactory.CreateScope();
             var userManager = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
             var dbContextFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<ApplicationDbContext>>();
             await using var context = await dbContextFactory.CreateDbContextAsync();
 
-            loadingStatus = "正在查詢工單主檔..."; 
-            StateHasChanged(); 
+            loadingStatus = "正在查詢工單主檔...";
+            StateHasChanged();
             await Task.Delay(1);
-            
-            if (!await context.WorkOrders.AnyAsync(w => w.Id == WorkOrderId)) 
-            { 
-                loadingStatus = "找不到工單"; 
-                return; 
+
+            if (!await context.WorkOrders.AnyAsync(w => w.Id == WorkOrderId))
+            {
+                loadingStatus = "找不到工單";
+                return;
             }
             RecordTime(stepSw, "查詢主檔存在性");
 
-            loadingStatus = "正在讀取關聯資料..."; 
-            StateHasChanged(); 
+            loadingStatus = "正在讀取關聯資料...";
+            StateHasChanged();
             await Task.Delay(1);
-            
+
             workOrder = await context.WorkOrders.AsSplitQuery().AsNoTracking()
                 .Include(wo => wo.Requester)
                 .Include(wo => wo.Photos)
@@ -987,25 +1684,27 @@ else
                 .Include(wo => wo.Assignments).ThenInclude(a => a.User)
                 .Include(wo => wo.WorkLogs).ThenInclude(wl => wl.Photos)
                 .FirstOrDefaultAsync(wo => wo.Id == WorkOrderId);
-                
+
             RecordTime(stepSw, "讀取所有關聯資料");
 
             if (workOrder is null) return;
 
-            loadingStatus = "正在處理照片分類..."; 
-            StateHasChanged(); 
+            loadingStatus = "正在處理照片分類...";
+            StateHasChanged();
             await Task.Delay(1);
-            
+
             capturedSignatureData = workOrder.ClientSignature;
+            capturedCollectorSignatureData = workOrder.CollectorSignature;
+
             requestPhotos = workOrder.Photos.Where(p => p.Category == "申請附件").OrderBy(p => p.Id).ToList();
             completionPhotos = workOrder.Photos.Where(p => p.Category == "施工後").OrderBy(p => p.Id).ToList();
             processPhotos = workOrder.Photos.Where(p => p.Category != "申請附件" && p.Category != "施工後").OrderBy(p => p.Id).ToList();
             RecordTime(stepSw, "照片分類處理");
 
-            loadingStatus = "正在整理施工日誌..."; 
-            StateHasChanged(); 
+            loadingStatus = "正在整理施工日誌...";
+            StateHasChanged();
             await Task.Delay(1);
-            
+
             logDisplayPhotos = new List<WorkOrderPhoto>();
             if (workOrder.WorkLogs != null)
             {
@@ -1015,13 +1714,13 @@ else
                     {
                         foreach (var p in log.Photos)
                         {
-                            logDisplayPhotos.Add(new WorkOrderPhoto 
-                            { 
-                                Id = -p.Id, 
-                                FilePath = p.FilePath, 
-                                Category = $"施工日誌 ({log.LogDate:MM/dd})", 
-                                CustomNote = !string.IsNullOrEmpty(log.Content) && log.Content.Length > 20 ? log.Content.Substring(0, 20) + "..." : log.Content, 
-                                WorkOrderId = WorkOrderId 
+                            logDisplayPhotos.Add(new WorkOrderPhoto
+                            {
+                                Id = -p.Id,
+                                FilePath = p.FilePath,
+                                Category = $"施工日誌 ({log.LogDate:MM/dd})",
+                                CustomNote = !string.IsNullOrEmpty(log.Content) && log.Content.Length > 20 ? log.Content.Substring(0, 20) + "..." : log.Content,
+                                WorkOrderId = WorkOrderId
                             });
                         }
                     }
@@ -1030,29 +1729,29 @@ else
             orderedPhotos = requestPhotos.Concat(logDisplayPhotos).Concat(processPhotos).Concat(completionPhotos).ToList();
             RecordTime(stepSw, "日誌照片整合");
 
-            loadingStatus = "正在產生 QR Code..."; 
-            StateHasChanged(); 
+            loadingStatus = "正在產生 QR Code...";
+            StateHasChanged();
             await Task.Delay(1);
-            
+
             await GenerateQrCodeAsync();
             RecordTime(stepSw, "QR Code 產生");
 
-            loadingStatus = "正在驗證權限..."; 
-            StateHasChanged(); 
+            loadingStatus = "正在驗證權限...";
+            StateHasChanged();
             await Task.Delay(1);
-            
+
             var authState = await _authenticationStateProvider.GetAuthenticationStateAsync();
             if (authState.User.Identity == null || !authState.User.Identity.IsAuthenticated) return;
-            
+
             var appUser = await userManager.GetUserAsync(authState.User);
             if (appUser != null)
             {
-                isManager = appUser.IsManager; 
+                isManager = appUser.IsManager;
                 isSupervisor = appUser.IsSupervisor;
                 canEdit = (appUser.Id == workOrder.RequesterId || isManager || isSupervisor) && new[] { "待指派", "處理中" }.Contains(workOrder.Status);
                 isPrimaryAssignee = workOrder.Assignments.Any(a => appUser.Id == a.UserId && a.IsPrimary);
                 isPartOfAssignmentTeam = workOrder.Assignments.Any(a => appUser.Id == a.UserId);
-                
+
                 if (isManager)
                 {
                     engineers = await userManager.Users.Where(u => u.IsEngineer).OrderBy(u => u.FullName).ToListAsync();
@@ -1062,7 +1761,7 @@ else
                         if (assignmentFormModel.SelectedEngineers.ContainsKey(assignment.UserId))
                         {
                             assignmentFormModel.SelectedEngineers[assignment.UserId] = true;
-                            if (assignment.IsPrimary) 
+                            if (assignment.IsPrimary)
                             {
                                 assignmentFormModel.PrimaryEngineerId = assignment.UserId;
                             }
@@ -1072,54 +1771,55 @@ else
             }
             RecordTime(stepSw, "權限驗證");
 
-            loadingStatus = "初始化完成..."; 
-            StateHasChanged(); 
+            loadingStatus = "初始化完成...";
+            StateHasChanged();
             await Task.Delay(1);
-            
+
             selectedQuotationFileNameForEdit = workOrder.RelatedQuotationFileName;
-            if (workOrder.Status == "待指派" || workOrder.Status == "已退回") 
-            { 
-                isEditingAssignment = true; 
-                isManagementView = true; 
+            if (workOrder.Status == "待指派" || workOrder.Status == "已退回")
+            {
+                isEditingAssignment = true;
+                isManagementView = true;
             }
-            else if (isPartOfAssignmentTeam) 
-            { 
-                isManagementView = false; 
-            } 
-            else 
-            { 
-                isEditingAssignment = false; 
+            else if (isPartOfAssignmentTeam)
+            {
+                isManagementView = false;
             }
-            
-            if (!isManagementView) 
-            { 
-                await LoadMyDraftsAsync(); 
+            else
+            {
+                isEditingAssignment = false;
             }
 
-            int currentY = DateTime.Now.Year; 
-            for (int y = currentY + 1; y >= 2020; y--) 
-            { 
-                quotationYearOptions.Add(y); 
+            if (!isManagementView)
+            {
+                await LoadMyDraftsAsync();
             }
-            
+
+            int currentY = DateTime.Now.Year;
+            quotationYearOptions.Clear();
+            for (int y = currentY + 1; y >= 2020; y--)
+            {
+                quotationYearOptions.Add(y);
+            }
+
             selectedQuotationYear = workOrder.CreatedAt.Year;
-            if (!quotationYearOptions.Contains(selectedQuotationYear)) 
-            { 
-                quotationYearOptions.Add(selectedQuotationYear); 
-                quotationYearOptions = quotationYearOptions.OrderByDescending(x => x).ToList(); 
+            if (!quotationYearOptions.Contains(selectedQuotationYear))
+            {
+                quotationYearOptions.Add(selectedQuotationYear);
+                quotationYearOptions = quotationYearOptions.OrderByDescending(x => x).ToList();
             }
         }
         catch (Exception ex)
         {
-            loadingStatus = "載入失敗"; 
-            errorMessage = $"[系統錯誤] {ex.GetType().Name}: {ex.Message}"; 
+            loadingStatus = "載入失敗";
+            errorMessage = $"[系統錯誤] {ex.GetType().Name}: {ex.Message}";
             Console.WriteLine(errorMessage);
         }
-        finally 
-        { 
-            sw.Stop(); 
-            detailedLog += $"🏁 總耗時: {sw.ElapsedMilliseconds} ms"; 
-            StateHasChanged(); 
+        finally
+        {
+            sw.Stop();
+            detailedLog += $"🏁 總耗時: {sw.ElapsedMilliseconds} ms";
+            StateHasChanged();
         }
     }
 
@@ -1131,33 +1831,33 @@ else
             {
                 _ = LoadQuotationOptionsAsync().ContinueWith(t => InvokeAsync(StateHasChanged));
             }
-            
-            try 
-            { 
-                signatureModule = await JSRuntime.InvokeAsync<IJSObjectReference>("import", "./js/signature.js"); 
-                pdfModule = await JSRuntime.InvokeAsync<IJSObjectReference>("import", "./js/pdfUtils.js"); 
+
+            try
+            {
+                signatureModule = await JSRuntime.InvokeAsync<IJSObjectReference>("import", "./js/signature.js");
+                pdfModule = await JSRuntime.InvokeAsync<IJSObjectReference>("import", "./js/pdfUtils.js?v=20261209_3");
             }
-            catch (Exception ex) 
-            { 
-                _logger.LogError(ex, "JS載入失敗"); 
-                errorMessage = "頁面元件載入失敗"; 
-                StateHasChanged(); 
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "JS載入失敗");
+                errorMessage = "頁面元件載入失敗";
+                StateHasChanged();
             }
         }
     }
 
-    [JSInvokable] 
+    [JSInvokable]
     public async Task CheckConflictsJs() => await CheckConflictsAsync();
 
     private async Task OpenScheduleModal()
     {
         if (workOrder == null) return;
-        scheduleFormModel.StartDate = workOrder.ScheduledStartDate ?? DateTime.Today; 
+        scheduleFormModel.StartDate = workOrder.ScheduledStartDate ?? DateTime.Today;
         scheduleFormModel.EndDate = workOrder.ScheduledEndDate ?? DateTime.Today;
-        scheduleErrorMessage = null; 
-        conflictingOrders = null; 
+        scheduleErrorMessage = null;
+        conflictingOrders = null;
         isLoadingConflicts = true;
-        if (signatureModule != null) 
+        if (signatureModule != null)
         {
             await signatureModule.InvokeVoidAsync("showModal", "scheduleModal");
         }
@@ -1167,21 +1867,21 @@ else
     private async Task CheckConflictsAsync()
     {
         if (workOrder == null) return;
-        isLoadingConflicts = true; 
-        scheduleErrorMessage = null; 
-        conflictingOrders = null; 
+        isLoadingConflicts = true;
+        scheduleErrorMessage = null;
+        conflictingOrders = null;
         await InvokeAsync(StateHasChanged);
-        
+
         try
         {
-            var start = scheduleFormModel.StartDate.Date; 
+            var start = scheduleFormModel.StartDate.Date;
             var end = scheduleFormModel.EndDate.Date;
-            if (end < start) 
-            { 
-                scheduleErrorMessage = "結束日期不能早於開始日期。"; 
-                return; 
+            if (end < start)
+            {
+                scheduleErrorMessage = "結束日期不能早於開始日期。";
+                return;
             }
-            using var scope = ScopeFactory.CreateScope(); 
+            using var scope = ScopeFactory.CreateScope();
             var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             conflictingOrders = await context.WorkOrders
                 .Include(wo => wo.Assignments)
@@ -1190,74 +1890,76 @@ else
                 .OrderBy(wo => wo.ScheduledStartDate)
                 .ToListAsync();
         }
-        catch (Exception ex) 
-        { 
-            scheduleErrorMessage = "檢查衝突失敗：" + ex.Message; 
+        catch (Exception ex)
+        {
+            scheduleErrorMessage = "檢查衝突失敗：" + ex.Message;
         }
-        finally 
-        { 
-            isLoadingConflicts = false; 
-            await InvokeAsync(StateHasChanged); 
+        finally
+        {
+            isLoadingConflicts = false;
+            await InvokeAsync(StateHasChanged);
         }
     }
 
     private async Task SaveScheduleAsync()
     {
-        isSavingSchedule = true; 
+        isSavingSchedule = true;
         await InvokeAsync(StateHasChanged);
         try
         {
-            var start = scheduleFormModel.StartDate.Date; 
+            var start = scheduleFormModel.StartDate.Date;
             var end = scheduleFormModel.EndDate.Date;
-            if (end < start) 
-            { 
-                scheduleErrorMessage = "結束日期必須晚於開始日期。"; 
-                return; 
+            if (end < start)
+            {
+                scheduleErrorMessage = "結束日期必須晚於開始日期。";
+                return;
             }
-            using var scope = ScopeFactory.CreateScope(); 
-            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(); 
+            using var scope = ScopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var userManager = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
             var currentUser = await userManager.GetUserAsync((await _authenticationStateProvider.GetAuthenticationStateAsync()).User);
             var order = await context.WorkOrders.FindAsync(WorkOrderId);
             if (order == null) return;
-            
-            order.ScheduledStartDate = start; 
-            order.ScheduledEndDate = end; 
+
+            order.ScheduledStartDate = start;
+            order.ScheduledEndDate = end;
             order.UpdatedAt = DateTime.Now;
-            context.WorkOrderLogs.Add(new WorkOrderLog { WorkOrderId = order.Id, OperatorId = currentUser?.Id, Action = "更新施工排程", Comment = $"排程設定：{start:yyyy-MM-dd} 至 {end:yyyy-MM-dd}" });
-            await context.SaveChangesAsync(); 
-            workOrder.ScheduledStartDate = start; 
+            context.WorkOrderLogs.Add(new WorkOrderLog { WorkOrderId = order.Id, OperatorId = currentUser?.Id, Action = "更新施工排程", Comment = $"排程設定：{start:yyyy-MM-dd} 至 {end:yyyy-MM-dd}", Timestamp = DateTime.Now });
+            await context.SaveChangesAsync();
+            NotifierService.NotifyUpdate();
+            workOrder.ScheduledStartDate = start;
             workOrder.ScheduledEndDate = end;
-            
-            if (signatureModule != null) 
+
+            if (signatureModule != null)
             {
                 await signatureModule.InvokeVoidAsync("hideModal", "scheduleModal");
             }
         }
-        catch (Exception ex) 
-        { 
-            scheduleErrorMessage = $"儲存失敗：{ex.Message}"; 
+        catch (Exception ex)
+        {
+            scheduleErrorMessage = $"儲存失敗：{ex.Message}";
         }
-        finally 
-        { 
-            isSavingSchedule = false; 
-            await OnInitializedAsync(); 
-            await InvokeAsync(StateHasChanged); 
+        finally
+        {
+            isSavingSchedule = false;
+            await OnInitializedAsync();
+            await InvokeAsync(StateHasChanged);
         }
     }
 
-    private async Task CancelScheduleModal() 
-    { 
-        if (signatureModule != null) await signatureModule.InvokeVoidAsync("hideModal", "scheduleModal"); 
-    }
-
-    private async Task OpenSignatureModal()
+    private async Task CancelScheduleModal()
     {
+        if (signatureModule != null) await signatureModule.InvokeVoidAsync("hideModal", "scheduleModal");
+    }
+
+    private async Task OpenSignatureModal(string target)
+    {
+        signatureTarget = target;
         if (signatureModule is not null && signaturePadComponent is not null)
         {
             await JSRuntime.InvokeVoidAsync("eval", "if (document.documentElement.requestFullscreen) { document.documentElement.requestFullscreen(); }");
             await signatureModule.InvokeVoidAsync("showModal", "signatureModal");
-            await Task.Delay(300); 
+            await Task.Delay(300);
             await signaturePadComponent.InitializeAsync();
         }
     }
@@ -1266,15 +1968,32 @@ else
     {
         try
         {
-            capturedSignatureData = data;
+            if (signatureTarget == "Collector")
+            {
+                capturedCollectorSignatureData = data;
+                if (workOrder != null && !string.IsNullOrEmpty(data))
+                {
+                    workOrder.IsAmountCollected = true;
+                }
+            }
+            else
+            {
+                capturedSignatureData = data;
+            }
+
+            if (!string.IsNullOrEmpty(data))
+            {
+                latestSignatureTimestamp = DateTime.Now;
+            }
+
             await JSRuntime.InvokeVoidAsync("eval", "if (document.exitFullscreen) { document.exitFullscreen(); }");
             if (signatureModule is not null) await signatureModule.InvokeVoidAsync("hideModal", "signatureModal");
             StateHasChanged();
         }
-        catch (Exception ex) 
-        { 
-            errorMessage = $"儲存簽名失敗: {ex.Message}"; 
-            StateHasChanged(); 
+        catch (Exception ex)
+        {
+            errorMessage = $"儲存簽名失敗: {ex.Message}";
+            StateHasChanged();
         }
     }
 
@@ -1284,237 +2003,238 @@ else
         if (signatureModule is not null) await signatureModule.InvokeVoidAsync("hideModal", "signatureModal");
     }
 
-    private void OpenGallery(WorkOrderPhoto photo) 
-    { 
-        galleryStartIndex = orderedPhotos.IndexOf(photo); 
-        if (galleryStartIndex >= 0) 
-        { 
-            isGalleryVisible = true; 
-            StateHasChanged(); 
-        } 
+    private void OpenGallery(WorkOrderPhoto photo)
+    {
+        galleryStartIndex = orderedPhotos.IndexOf(photo);
+        if (galleryStartIndex >= 0)
+        {
+            isGalleryVisible = true;
+            StateHasChanged();
+        }
     }
-    
+
     private async Task PreviewAssociatedQuotationAsync() => await ShowPdfPreviewAsync(workOrder?.RelatedQuotationFileName);
     private async Task PreviewSelectedQuotationAsync() => await ShowPdfPreviewAsync(selectedQuotationFileNameForEdit);
 
     private async Task ShowPdfPreviewAsync(string? fName)
     {
-        if (string.IsNullOrWhiteSpace(fName)) 
-        { 
-            previewError = "請先選擇報價單。"; 
-            return; 
+        if (string.IsNullOrWhiteSpace(fName))
+        {
+            previewError = "請先選擇報價單。";
+            return;
         }
-        isPreviewingQuotation = true; 
-        previewError = null; 
-        pdfPreviewBase64Data = null; 
-        pdfPreviewFileName = null; 
+        isPreviewingQuotation = true;
+        previewError = null;
+        pdfPreviewBase64Data = null;
+        pdfPreviewFileName = null;
         StateHasChanged();
-        
+
         try
         {
             var response = await Http.GetAsync(_navigationManager.ToAbsoluteUri($"/api/download/preview/quotation.pdf?fileName={HttpUtility.UrlEncode(fName)}").ToString());
             if (response.IsSuccessStatusCode)
             {
                 var pdfRes = await response.Content.ReadFromJsonAsync<PdfPreviewResponse?>();
-                if (pdfRes != null && !string.IsNullOrEmpty(pdfRes.Base64Data)) 
-                { 
-                    pdfPreviewBase64Data = pdfRes.Base64Data; 
-                    pdfPreviewFileName = pdfRes.FileName; 
-                    isPdfModalVisible = true; 
+                if (pdfRes != null && !string.IsNullOrEmpty(pdfRes.Base64Data))
+                {
+                    pdfPreviewBase64Data = pdfRes.Base64Data;
+                    pdfPreviewFileName = pdfRes.FileName;
+                    isPdfModalVisible = true;
                 }
-                else 
+                else
                 {
                     previewError = "資料為空。";
                 }
             }
-            else 
+            else
             {
                 previewError = "請求失敗。";
             }
         }
-        catch (Exception ex) 
-        { 
-            previewError = $"預覽錯誤: {ex.Message}"; 
+        catch (Exception ex)
+        {
+            previewError = $"預覽錯誤: {ex.Message}";
         }
-        finally 
-        { 
-            isPreviewingQuotation = false; 
-            StateHasChanged(); 
+        finally
+        {
+            isPreviewingQuotation = false;
+            StateHasChanged();
         }
     }
 
     private async Task LoadQuotationOptionsAsync()
     {
         if (workOrder == null) return;
-        isLoadingQuotations = true; 
-        quotationLoadError = null; 
-        availableQuotations = null; 
+        isLoadingQuotations = true;
+        quotationLoadError = null;
+        availableQuotations = null;
         StateHasChanged();
-        
-        try 
-        { 
-            availableQuotations = await QuotationFileSvc.ListQuotationsAsync(filterQuotationsByCustomer, filterQuotationsByCustomer ? workOrder.CustomerName : null, selectedQuotationYear - 1911); 
+
+        try
+        {
+            availableQuotations = await QuotationFileSvc.ListQuotationsAsync(filterQuotationsByCustomer, filterQuotationsByCustomer ? workOrder.CustomerName : null, selectedQuotationYear - 1911);
         }
-        catch (Exception ex) 
-        { 
-            quotationLoadError = $"讀取錯誤：{ex.Message}"; 
+        catch (Exception ex)
+        {
+            quotationLoadError = $"讀取錯誤：{ex.Message}";
         }
-        finally 
-        { 
-            isLoadingQuotations = false; 
-            StateHasChanged(); 
+        finally
+        {
+            isLoadingQuotations = false;
+            StateHasChanged();
         }
     }
 
-    private async Task OnQuotationYearChanged(ChangeEventArgs e) 
-    { 
-        if (int.TryParse(e.Value?.ToString(), out int y)) 
-        { 
-            selectedQuotationYear = y; 
-            await LoadQuotationOptionsAsync(); 
-        } 
+    private async Task OnQuotationYearChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out int y))
+        {
+            selectedQuotationYear = y;
+            await LoadQuotationOptionsAsync();
+        }
     }
-    
-    private async Task OnFilterCustomerChangedAsync(ChangeEventArgs e) 
-    { 
-        if (e.Value is bool val) 
-        { 
-            filterQuotationsByCustomer = val; 
-            await LoadQuotationOptionsAsync(); 
-        } 
+
+    private async Task OnFilterCustomerChangedAsync(ChangeEventArgs e)
+    {
+        if (e.Value is bool val)
+        {
+            filterQuotationsByCustomer = val;
+            await LoadQuotationOptionsAsync();
+        }
     }
 
     private async Task OnQuotationSelectedAsync(string fileName)
     {
-        selectedQuotationFileNameForEdit = fileName; 
-        contactInfoMessage = null; 
+        selectedQuotationFileNameForEdit = fileName;
+        contactInfoMessage = null;
         quotationSaveMessage = null;
         if (string.IsNullOrWhiteSpace(fileName)) return;
-        
-        isReadingContactInfo = true; 
+
+        isReadingContactInfo = true;
         StateHasChanged();
-        
+
         try
         {
-            var info = await QuotationFileSvc.GetContactInfoFromExcelAsync(fileName); 
-            bool updated = false; 
+            var info = await QuotationFileSvc.GetContactInfoFromExcelAsync(fileName);
+            bool updated = false;
             var msgs = new List<string>();
-            if (!string.IsNullOrWhiteSpace(info.CustomerName)) 
-            { 
-                workOrder.CustomerName = info.CustomerName; 
-                msgs.Add($"客戶: {info.CustomerName}"); 
-                updated = true; 
+            if (!string.IsNullOrWhiteSpace(info.CustomerName))
+            {
+                workOrder.CustomerName = info.CustomerName;
+                msgs.Add($"客戶: {info.CustomerName}");
+                updated = true;
             }
-            if (!string.IsNullOrWhiteSpace(info.ContactPerson)) 
-            { 
-                workOrder.ContactPerson = info.ContactPerson; 
-                msgs.Add($"聯絡: {info.ContactPerson}"); 
-                updated = true; 
+            if (!string.IsNullOrWhiteSpace(info.ContactPerson))
+            {
+                workOrder.ContactPerson = info.ContactPerson;
+                msgs.Add($"聯絡: {info.ContactPerson}");
+                updated = true;
             }
-            if (!string.IsNullOrWhiteSpace(info.ContactPhone)) 
-            { 
-                workOrder.ContactPhone = info.ContactPhone; 
-                msgs.Add($"電話: {info.ContactPhone}"); 
-                updated = true; 
+            if (!string.IsNullOrWhiteSpace(info.ContactPhone))
+            {
+                workOrder.ContactPhone = info.ContactPhone;
+                msgs.Add($"電話: {info.ContactPhone}");
+                updated = true;
             }
-            if (updated) 
+            if (updated)
             {
                 contactInfoMessage = $"已讀取：{string.Join("/", msgs)}。請按綁定！";
             }
         }
-        catch (Exception ex) 
-        { 
-            Console.WriteLine($"讀取失敗: {ex.Message}"); 
+        catch (Exception ex)
+        {
+            Console.WriteLine($"讀取失敗: {ex.Message}");
         }
-        finally 
-        { 
-            isReadingContactInfo = false; 
-            StateHasChanged(); 
+        finally
+        {
+            isReadingContactInfo = false;
+            StateHasChanged();
         }
     }
 
     private async Task SaveQuotationLinkAsync()
     {
         if (workOrder == null) return;
-        isSavingQuotationLink = true; 
-        quotationSaveMessage = null; 
-        quotationSaveSuccess = false; 
+        isSavingQuotationLink = true;
+        quotationSaveMessage = null;
+        quotationSaveSuccess = false;
         StateHasChanged();
-        
+
         var val = string.IsNullOrWhiteSpace(selectedQuotationFileNameForEdit) ? null : selectedQuotationFileNameForEdit;
         try
         {
-            using var scope = ScopeFactory.CreateScope(); 
-            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(); 
+            using var scope = ScopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var userManager = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
             var user = await userManager.GetUserAsync((await _authenticationStateProvider.GetAuthenticationStateAsync()).User);
             var order = await context.WorkOrders.FindAsync(WorkOrderId);
             if (order == null) throw new Exception("找不到工單");
-            
-            bool changed = false; 
+
+            bool changed = false;
             var logs = new List<string>();
-            if (order.RelatedQuotationFileName != val) 
-            { 
-                logs.Add($"綁定 '{val ?? "無"}'"); 
-                order.RelatedQuotationFileName = val; 
-                changed = true; 
+            if (order.RelatedQuotationFileName != val)
+            {
+                logs.Add($"綁定 '{val ?? "無"}'");
+                order.RelatedQuotationFileName = val;
+                changed = true;
             }
-            if (order.CustomerName != workOrder.CustomerName) 
-            { 
-                logs.Add($"客戶更動"); 
-                order.CustomerName = workOrder.CustomerName; 
-                changed = true; 
+            if (order.CustomerName != workOrder.CustomerName)
+            {
+                logs.Add($"客戶更動");
+                order.CustomerName = workOrder.CustomerName;
+                changed = true;
             }
-            if (order.ContactPerson != workOrder.ContactPerson) 
-            { 
-                order.ContactPerson = workOrder.ContactPerson; 
-                changed = true; 
+            if (order.ContactPerson != workOrder.ContactPerson)
+            {
+                order.ContactPerson = workOrder.ContactPerson;
+                changed = true;
             }
-            if (order.ContactPhone != workOrder.ContactPhone) 
-            { 
-                order.ContactPhone = workOrder.ContactPhone; 
-                changed = true; 
+            if (order.ContactPhone != workOrder.ContactPhone)
+            {
+                order.ContactPhone = workOrder.ContactPhone;
+                changed = true;
             }
 
-            if (changed) 
-            { 
-                order.UpdatedAt = DateTime.Now; 
-                context.WorkOrderLogs.Add(new WorkOrderLog { WorkOrderId = order.Id, OperatorId = user?.Id, Action = "更新關聯", Comment = string.Join(";", logs) }); 
-                await context.SaveChangesAsync(); 
-                workOrder.RelatedQuotationFileName = val; 
-                selectedQuotationFileNameForEdit = val; 
-                quotationSaveMessage = "儲存成功！"; 
-                quotationSaveSuccess = true; 
-                contactInfoMessage = null; 
+            if (changed)
+            {
+                order.UpdatedAt = DateTime.Now;
+                context.WorkOrderLogs.Add(new WorkOrderLog { WorkOrderId = order.Id, OperatorId = user?.Id, Action = "更新關聯", Comment = string.Join(";", logs), Timestamp = DateTime.Now });
+                await context.SaveChangesAsync();
+                NotifierService.NotifyUpdate();
+                workOrder.RelatedQuotationFileName = val;
+                selectedQuotationFileNameForEdit = val;
+                quotationSaveMessage = "儲存成功！";
+                quotationSaveSuccess = true;
+                contactInfoMessage = null;
             }
-            else 
-            { 
-                quotationSaveMessage = "無變更"; 
-                quotationSaveSuccess = true; 
+            else
+            {
+                quotationSaveMessage = "無變更";
+                quotationSaveSuccess = true;
             }
         }
-        catch (Exception ex) 
-        { 
-            quotationSaveMessage = $"錯誤: {ex.Message}"; 
-            quotationSaveSuccess = false; 
+        catch (Exception ex)
+        {
+            quotationSaveMessage = $"錯誤: {ex.Message}";
+            quotationSaveSuccess = false;
         }
-        finally 
-        { 
-            isSavingQuotationLink = false; 
-            StateHasChanged(); 
-            if (quotationSaveSuccess) 
-            { 
-                await Task.Delay(3000); 
-                quotationSaveMessage = null; 
-                StateHasChanged(); 
-            } 
+        finally
+        {
+            isSavingQuotationLink = false;
+            StateHasChanged();
+            if (quotationSaveSuccess)
+            {
+                await Task.Delay(3000);
+                quotationSaveMessage = null;
+                StateHasChanged();
+            }
         }
     }
 
-    private void ToggleAssignmentEdit() 
-    { 
-        isEditingAssignment = !isEditingAssignment; 
-        StateHasChanged(); 
+    private void ToggleAssignmentEdit()
+    {
+        isEditingAssignment = !isEditingAssignment;
+        StateHasChanged();
     }
 
     private void AssigneeSelectionChanged(ChangeEventArgs e, string id)
@@ -1522,16 +2242,16 @@ else
         if (e.Value is bool c)
         {
             assignmentFormModel.SelectedEngineers[id] = c;
-            if (!c && assignmentFormModel.PrimaryEngineerId == id) 
+            if (!c && assignmentFormModel.PrimaryEngineerId == id)
             {
                 assignmentFormModel.PrimaryEngineerId = null;
             }
             var cnt = assignmentFormModel.SelectedEngineers.Count(k => k.Value);
-            if (cnt == 1 && c) 
+            if (cnt == 1 && c)
             {
                 assignmentFormModel.PrimaryEngineerId = id;
-            } 
-            else if (cnt == 0) 
+            }
+            else if (cnt == 0)
             {
                 assignmentFormModel.PrimaryEngineerId = null;
             }
@@ -1540,184 +2260,286 @@ else
 
     private async Task AssignWorkOrderAsync()
     {
-        if (workOrder == null) return; 
+        if (workOrder == null) return;
         var ids = assignmentFormModel.SelectedEngineerIds;
-        if (!ids.Any() || string.IsNullOrEmpty(assignmentFormModel.PrimaryEngineerId) || !ids.Contains(assignmentFormModel.PrimaryEngineerId)) 
-        { 
-            errorMessage = "驗證失敗"; 
-            return; 
+        if (!ids.Any() || string.IsNullOrEmpty(assignmentFormModel.PrimaryEngineerId) || !ids.Contains(assignmentFormModel.PrimaryEngineerId))
+        {
+            errorMessage = "驗證失敗";
+            return;
         }
         errorMessage = null;
         try
         {
-            using var scope = ScopeFactory.CreateScope(); 
-            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(); 
-            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>(); 
+            using var scope = ScopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
             var line = scope.ServiceProvider.GetRequiredService<LineNotifyService>();
             var user = await userManager.GetUserAsync((await _authenticationStateProvider.GetAuthenticationStateAsync()).User);
             var order = await context.WorkOrders.Include(w => w.Assignments).Include(w => w.Requester).FirstOrDefaultAsync(w => w.Id == WorkOrderId);
-            
+
             context.WorkOrderAssignees.RemoveRange(order.Assignments);
-            foreach (var id in ids) 
+            foreach (var id in ids)
             {
                 order.Assignments.Add(new WorkOrderAssignee { UserId = id, IsPrimary = id == assignmentFormModel.PrimaryEngineerId });
             }
-            order.Status = "處理中"; 
-            order.AssignmentDate = DateTime.Now; 
+            order.Status = "處理中";
+            order.AssignmentDate = DateTime.Now;
             await context.SaveChangesAsync();
-            
+            NotifierService.NotifyUpdate();
+
             var asngs = await userManager.Users.Where(u => ids.Contains(u.Id)).ToListAsync();
-            foreach (var eng in asngs) 
-            { 
-                if (!string.IsNullOrEmpty(eng.LineUserId)) 
-                { 
-                    _ = line.SendPushMessageAsync(eng.LineUserId, $"新任務：{order.Title}"); 
-                } 
-            }
-            
-            workOrder.Assignments.Clear(); 
-            foreach (var id in ids) 
-            { 
-                var u = engineers.FirstOrDefault(e => e.Id == id); 
-                if(u != null) 
+            var addressLine = string.IsNullOrWhiteSpace(order.Address)
+                ? "未提供"
+                : $"{order.Address}\n🗺️ 地圖導航：https://www.google.com/maps/search/?api=1&query={System.Net.WebUtility.UrlEncode(order.Address)}";
+
+            var url = $"{GetPublicBaseUrl()}/workorders/details/{order.Id}?openExternalBrowser=1";
+            var msg = $@"【新任務指派通知】
+您有一筆新的派工任務，請點擊下方連結查看。
+
+📌 案件編號：#{order.Id:D6}
+🏢 客戶名稱：{order.CustomerName}
+📝 案件標題：{order.Title}
+📍 施工地址：{addressLine}
+
+👉 查看詳情與處理：
+{url}";
+
+            foreach (var eng in asngs)
+            {
+                if (!string.IsNullOrEmpty(eng.LineUserId))
                 {
-                    workOrder.Assignments.Add(new WorkOrderAssignee { UserId = id, User = u, IsPrimary = id == assignmentFormModel.PrimaryEngineerId }); 
+                    _ = line.SendPushMessageAsync(eng.LineUserId, msg);
                 }
             }
-            workOrder.Status = "處理中"; 
-            isEditingAssignment = false; 
+
+            workOrder.Assignments.Clear();
+            foreach (var id in ids)
+            {
+                var u = engineers.FirstOrDefault(e => e.Id == id);
+                if (u != null)
+                {
+                    workOrder.Assignments.Add(new WorkOrderAssignee { UserId = id, User = u, IsPrimary = id == assignmentFormModel.PrimaryEngineerId });
+                }
+            }
+            workOrder.Status = "處理中";
+            isEditingAssignment = false;
             StateHasChanged();
         }
-        catch (Exception ex) 
-        { 
-            errorMessage = ex.Message; 
-            StateHasChanged(); 
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            StateHasChanged();
         }
     }
 
     private async Task HandleFileSelected(InputFileChangeEventArgs e)
     {
-        errorMessage = null; 
+        errorMessage = null;
         var files = e.GetMultipleFiles(MaxAllowedFiles);
-        isProcessingPhotos = true; 
-        totalFilesToProcess = files.Count; 
-        filesProcessed = 0; 
+        isProcessingPhotos = true;
+        totalFilesToProcess = files.Count;
+        filesProcessed = 0;
         StateHasChanged();
         try
         {
             foreach (var f in files)
             {
-                if (!AllowedImageTypes.Contains(f.ContentType)) 
-                { 
-                    filesProcessed++; 
-                    StateHasChanged(); 
-                    continue; 
+                if (!AllowedImageTypes.Contains(f.ContentType))
+                {
+                    filesProcessed++;
+                    StateHasChanged();
+                    continue;
                 }
                 try
                 {
                     var resized = await f.RequestImageFileAsync("image/jpeg", 1280, 1280);
-                    using var ms = new MemoryStream(); 
+                    using var ms = new MemoryStream();
                     await resized.OpenReadStream(5 * 1024 * 1024).CopyToAsync(ms);
                     previewPhotos.Add(new PreviewPhoto { FileName = f.Name, Base64Data = $"data:image/jpeg;base64,{Convert.ToBase64String(ms.ToArray())}" });
                 }
-                catch { } 
-                finally 
-                { 
-                    filesProcessed++; 
-                    StateHasChanged(); 
-                    await Task.Delay(1); 
+                catch { }
+                finally
+                {
+                    filesProcessed++;
+                    StateHasChanged();
+                    await Task.Delay(1);
                 }
             }
         }
-        finally 
-        { 
-            isProcessingPhotos = false; 
-            StateHasChanged(); 
+        finally
+        {
+            isProcessingPhotos = false;
+            StateHasChanged();
         }
     }
 
-    private void RemovePhoto(string id) 
-    { 
-        var p = previewPhotos.FirstOrDefault(x => x.Id == id); 
-        if (p != null) 
+    private void RemovePhoto(string id)
+    {
+        var p = previewPhotos.FirstOrDefault(x => x.Id == id);
+        if (p != null)
         {
-            previewPhotos.Remove(p); 
+            previewPhotos.Remove(p);
         }
     }
 
     private async Task HandleCompletionSubmitAsync()
     {
-        if (workOrder is null) return; 
-        errorMessage = null; 
-        isUploading = true; 
+        if (workOrder is null) return;
+        errorMessage = null;
+        isUploading = true;
         StateHasChanged();
-        
+
         try
         {
-            using var scope = ScopeFactory.CreateScope(); 
-            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(); 
+            using var scope = ScopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var userManager = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
             var order = await context.WorkOrders.FindAsync(workOrder.Id);
             var user = await userManager.GetUserAsync((await _authenticationStateProvider.GetAuthenticationStateAsync()).User);
-            
+
             await SaveNotesAndPhotosAsync(order, context, user);
-            
+
+            order.OnSiteQuoteAmount = workOrder.OnSiteQuoteAmount;
+            order.IsAmountCollected = workOrder.IsAmountCollected;
+            order.ClientSignature = capturedSignatureData;
+            order.CollectorSignature = capturedCollectorSignatureData;
+
             var isFirst = order.Status == "處理中";
-            order.ClientSignature = capturedSignatureData; 
-            order.Status = "待主管審核"; 
+            order.Status = "待主管審核";
             order.UpdatedAt = DateTime.Now;
-            
-            if (isFirst) 
+
+            if (isFirst)
             {
                 order.CompletedAt = DateTime.Now;
             }
-            context.WorkOrderLogs.Add(new WorkOrderLog { WorkOrderId = order.Id, OperatorId = user?.Id, Action = isFirst ? "工程師回報完成" : "更新回報", Comment = workOrder.EngineerNotes });
-            await context.SaveChangesAsync(); 
+
+            var sigTag = !string.IsNullOrEmpty(order.CollectorSignature) ? "、已簽收收款憑證" : "";
+            var quoteSummary = order.OnSiteQuoteAmount.HasValue && order.OnSiteQuoteAmount.Value > 0
+                ? $"現場報價：${order.OnSiteQuoteAmount.Value:N0}（{(order.IsAmountCollected ? "已收取" : "未收取")}{sigTag}）"
+                : $"現場收款狀態：{(order.IsAmountCollected ? "已收取" : "未收取")}{sigTag}";
+
+            var logComment = string.IsNullOrWhiteSpace(workOrder.EngineerNotes)
+                ? quoteSummary
+                : $"{workOrder.EngineerNotes}\n[{quoteSummary}]";
+
+            context.WorkOrderLogs.Add(new WorkOrderLog
+            {
+                WorkOrderId = order.Id,
+                OperatorId = user?.Id,
+                Action = isFirst ? "工程師回報完成" : "更新回報",
+                Comment = logComment,
+                Timestamp = DateTime.Now
+            });
+            await context.SaveChangesAsync();
+            NotifierService.NotifyUpdate();
+
+            try
+            {
+                var ln = scope.ServiceProvider.GetRequiredService<LineNotifyService>();
+                var supervisors = await userManager.Users
+                    .Where(x => (x.IsSupervisor || x.IsManager) && !string.IsNullOrEmpty(x.LineUserId))
+                    .ToListAsync();
+
+                if (supervisors.Any())
+                {
+                    var url = $"{GetPublicBaseUrl()}/workorders/details/{order.Id}?openExternalBrowser=1";
+                    var pName = user?.FullName ?? "工程師";
+                    var notes = string.IsNullOrWhiteSpace(order.EngineerNotes) ? "無" : order.EngineerNotes;
+
+                    var msg = isFirst
+                        ? $@"【待審核通知】
+{pName} 已回報施工完成，等待您的審核。
+
+📌 案件編號：#{order.Id:D6}
+🏢 客戶名稱：{order.CustomerName}
+📝 案件標題：{order.Title}
+👤 負責人員：{pName}
+💰 {quoteSummary}
+📋 回報內容：
+{notes}
+
+👉 前往審核：
+{url}"
+                        : $@"【回報更新通知】
+{pName} 更新了回報內容，請重新確認。
+
+📌 案件編號：#{order.Id:D6}
+🏢 客戶名稱：{order.CustomerName}
+📝 案件標題：{order.Title}
+👤 負責人員：{pName}
+💰 {quoteSummary}
+
+👉 前往查看：
+{url}";
+
+                    foreach (var s in supervisors)
+                    {
+                        _ = ln.SendPushMessageAsync(s.LineUserId, msg);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "發送送審通知失敗");
+            }
+
             await JSRuntime.InvokeVoidAsync("window.location.replace", "/mytasks");
         }
-        catch (Exception ex) 
-        { 
-            errorMessage = ex.Message; 
-        } 
-        finally 
-        { 
-            isUploading = false; 
-            StateHasChanged(); 
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            isUploading = false;
+            StateHasChanged();
         }
     }
 
     private async Task SaveChangesAsync()
     {
-        if (workOrder is null) return; 
-        errorMessage = null; 
-        isUploading = true; 
+        if (workOrder is null) return;
+        errorMessage = null;
+        isUploading = true;
         StateHasChanged();
         try
         {
-            using var scope = ScopeFactory.CreateScope(); 
-            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(); 
+            using var scope = ScopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var userManager = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
             var order = await context.WorkOrders.FindAsync(workOrder.Id);
             var user = await userManager.GetUserAsync((await _authenticationStateProvider.GetAuthenticationStateAsync()).User);
-            
+
             await SaveNotesAndPhotosAsync(order, context, user);
 
-            // ✨ 補上這行：讓暫存進度時，也能同步將擷取的客戶簽名寫入資料庫
+            order.OnSiteQuoteAmount = workOrder.OnSiteQuoteAmount;
+            order.IsAmountCollected = workOrder.IsAmountCollected;
             order.ClientSignature = capturedSignatureData;
+            order.CollectorSignature = capturedCollectorSignatureData;
+            order.UpdatedAt = DateTime.Now;
 
-            context.WorkOrderLogs.Add(new WorkOrderLog { WorkOrderId = order.Id, OperatorId = user?.Id, Action = "工程師更新紀錄" });
-            
-            await context.SaveChangesAsync(); 
+            var hasSigUpdate = latestSignatureTimestamp.HasValue;
+            context.WorkOrderLogs.Add(new WorkOrderLog
+            {
+                WorkOrderId = order.Id,
+                OperatorId = user?.Id,
+                Action = hasSigUpdate ? "工程師更新紀錄(含簽名)" : "工程師更新紀錄",
+                Timestamp = DateTime.Now
+            });
+
+            await context.SaveChangesAsync();
+            latestSignatureTimestamp = null;
+            NotifierService.NotifyUpdate();
             await OnInitializedAsync();
         }
-        catch (Exception ex) 
-        { 
-            errorMessage = ex.Message; 
-        } 
-        finally 
-        { 
-            isUploading = false; 
-            StateHasChanged(); 
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            isUploading = false;
+            StateHasChanged();
         }
     }
 
@@ -1727,66 +2549,66 @@ else
         if (previewPhotos.Any())
         {
             var root = Configuration["FileStorageSettings:UploadsRootPath"];
-            var cFolder = SanitizeFolderName(o.CustomerName); 
-            var tFolder = SanitizeFolderName(o.Title); 
+            var cFolder = SanitizeFolderName(o.CustomerName);
+            var tFolder = SanitizeFolderName(o.Title);
             var tyFolder = SanitizeFolderName(o.WorkOrderType);
-            var dir = Path.Combine(root, cFolder, tFolder, tyFolder); 
+            var dir = Path.Combine(root, cFolder, tFolder, tyFolder);
             Directory.CreateDirectory(dir);
             var toAdd = new List<WorkOrderPhoto>();
-            
+
             foreach (var p in previewPhotos)
             {
-                var n = $"{Guid.NewGuid()}.jpg"; 
+                var n = $"{Guid.NewGuid()}.jpg";
                 var path = Path.Combine(dir, n);
-                try 
-                { 
-                    await File.WriteAllBytesAsync(path, Convert.FromBase64String(p.Base64Data.Split(',')[1])); 
-                    toAdd.Add(new WorkOrderPhoto { FilePath = $"/uploads/{cFolder}/{tFolder}/{tyFolder}/{n}".Replace('\\', '/'), WorkOrderId = o.Id, Category = string.IsNullOrEmpty(p.Category) ? "未分類" : p.Category, CustomNote = p.CustomNote }); 
-                } 
+                try
+                {
+                    await File.WriteAllBytesAsync(path, Convert.FromBase64String(p.Base64Data.Split(',')[1]));
+                    toAdd.Add(new WorkOrderPhoto { FilePath = $"/uploads/{cFolder}/{tFolder}/{tyFolder}/{n}".Replace('\\', '/'), WorkOrderId = o.Id, Category = string.IsNullOrEmpty(p.Category) ? "未分類" : p.Category, CustomNote = p.CustomNote });
+                }
                 catch { }
             }
-            if (toAdd.Any()) 
+            if (toAdd.Any())
             {
-                ctx.WorkOrderPhotos.AddRange(toAdd); 
+                ctx.WorkOrderPhotos.AddRange(toAdd);
             }
             previewPhotos.Clear();
         }
     }
 
-    private static string SanitizeFolderName(string n) 
-    { 
-        if (string.IsNullOrWhiteSpace(n)) return "Uncategorized"; 
-        return string.Join("_", n.Split(Path.GetInvalidFileNameChars().Concat(Path.GetInvalidPathChars()).ToArray(), StringSplitOptions.RemoveEmptyEntries)).Trim(); 
+    private static string SanitizeFolderName(string n)
+    {
+        if (string.IsNullOrWhiteSpace(n)) return "Uncategorized";
+        return string.Join("_", n.Split(Path.GetInvalidFileNameChars().Concat(Path.GetInvalidPathChars()).ToArray(), StringSplitOptions.RemoveEmptyEntries)).Trim();
     }
 
     private async Task DeletePhotoAsync(int id)
     {
         var confirmed = await JSRuntime.InvokeAsync<bool>("confirm", "確定要永久刪除這張照片嗎？");
         if (!confirmed) return;
-        
-        using var scope = ScopeFactory.CreateScope(); 
+
+        using var scope = ScopeFactory.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var p = await context.WorkOrderPhotos.FindAsync(id);
-        
+
         if (p != null)
         {
-            try 
-            { 
-                var root = Configuration["FileStorageSettings:UploadsRootPath"]; 
-                var path = Path.Combine(root, p.FilePath.TrimStart('/').Replace('/', Path.DirectorySeparatorChar)); 
-                if (File.Exists(path)) File.Delete(path); 
-            } 
+            try
+            {
+                var root = Configuration["FileStorageSettings:UploadsRootPath"];
+                var path = Path.Combine(root, p.FilePath.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(path)) File.Delete(path);
+            }
             catch { }
-            
-            context.WorkOrderPhotos.Remove(p); 
+
+            context.WorkOrderPhotos.Remove(p);
             await context.SaveChangesAsync();
-            
-            orderedPhotos.RemoveAll(x => x.Id == id); 
-            requestPhotos.RemoveAll(x => x.Id == id); 
-            processPhotos.RemoveAll(x => x.Id == id); 
-            completionPhotos.RemoveAll(x => x.Id == id); 
+
+            orderedPhotos.RemoveAll(x => x.Id == id);
+            requestPhotos.RemoveAll(x => x.Id == id);
+            processPhotos.RemoveAll(x => x.Id == id);
+            completionPhotos.RemoveAll(x => x.Id == id);
             logDisplayPhotos.RemoveAll(x => x.Id == id);
-            
+
             StateHasChanged();
         }
     }
@@ -1794,271 +2616,326 @@ else
     private async Task ExportToPdfAsync()
     {
         if (pdfModule == null || workOrder == null) return;
-        isGeneratingPdf = true; 
+        isGeneratingPdf = true;
         StateHasChanged();
-        
+
         try
         {
-            await Task.Delay(100); 
+            // 等待專屬 A4 竣工單畫布、簽名圖檔與 QR Code 完整渲染至 DOM
+            await Task.Delay(250);
             var fn = $"{SanitizeFolderName(workOrder.CustomerName)}-{SanitizeFolderName(workOrder.Title)}-{workOrder.Id}.pdf";
-            var b64 = await pdfModule.InvokeAsync<string>("generatePdfAsBase64", "workOrderSheet");
-            
+            var b64 = await pdfModule.InvokeAsync<string>("generatePdfAsBase64", "workOrderPdfSheet");
+
             if (!string.IsNullOrEmpty(b64))
             {
                 var pdfBytes = Convert.FromBase64String(b64.Split(',')[1]);
-                var dir = Path.Combine(WebHostEnvironment.WebRootPath, "uploads", "pdfs"); 
+                var dir = Path.Combine(WebHostEnvironment.WebRootPath, "uploads", "pdfs");
                 Directory.CreateDirectory(dir);
                 await File.WriteAllBytesAsync(Path.Combine(dir, fn), pdfBytes);
                 workOrder.GeneratedPdfPath = $"/uploads/pdfs/{fn}";
-                
-                using var scope = ScopeFactory.CreateScope(); 
+
+                using var scope = ScopeFactory.CreateScope();
                 var ctx = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-                ctx.WorkOrders.Attach(workOrder); 
-                ctx.Entry(workOrder).Property(x => x.GeneratedPdfPath).IsModified = true; 
+                ctx.WorkOrders.Attach(workOrder);
+                ctx.Entry(workOrder).Property(x => x.GeneratedPdfPath).IsModified = true;
                 await ctx.SaveChangesAsync();
-                
-                await JSRuntime.InvokeVoidAsync("window.open", new Uri(new Uri(Configuration["ApplicationSettings:BaseUrl"] ?? _navigationManager.BaseUri), $"public/view/{workOrder.PublicAccessToken}").ToString(), "_blank");
+
+                var publicViewUrl = $"{GetPublicBaseUrl()}/public/view/{workOrder.PublicAccessToken}";
+                await JSRuntime.InvokeVoidAsync("window.open", publicViewUrl, "_blank");
             }
         }
-        finally 
-        { 
-            isGeneratingPdf = false; 
-            StateHasChanged(); 
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "匯出竣工單 PDF 發生錯誤");
+            errorMessage = $"匯出 PDF 失敗：{ex.Message}";
+        }
+        finally
+        {
+            isGeneratingPdf = false;
+            StateHasChanged();
         }
     }
 
     private async Task GenerateQrCodeAsync()
     {
         if (workOrder is null) return;
-        if (!workOrder.PublicAccessToken.HasValue) 
-        { 
-            workOrder.PublicAccessToken = Guid.NewGuid(); 
-            using var s = ScopeFactory.CreateScope(); 
-            var c = s.ServiceProvider.GetRequiredService<ApplicationDbContext>(); 
-            c.WorkOrders.Attach(workOrder); 
-            c.Entry(workOrder).Property(x => x.PublicAccessToken).IsModified = true; 
-            await c.SaveChangesAsync(); 
+        if (!workOrder.PublicAccessToken.HasValue)
+        {
+            workOrder.PublicAccessToken = Guid.NewGuid();
+            using var s = ScopeFactory.CreateScope();
+            var c = s.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            c.WorkOrders.Attach(workOrder);
+            c.Entry(workOrder).Property(x => x.PublicAccessToken).IsModified = true;
+            await c.SaveChangesAsync();
         }
-        var url = new Uri(new Uri(Configuration["ApplicationSettings:BaseUrl"] ?? _navigationManager.BaseUri), $"public/view/{workOrder.PublicAccessToken}").ToString();
-        using var gen = new QRCodeGenerator(); 
-        using var data = gen.CreateQrCode(url, QRCodeGenerator.ECCLevel.Q); 
+        var url = $"{GetPublicBaseUrl()}/public/view/{workOrder.PublicAccessToken}";
+        using var gen = new QRCodeGenerator();
+        using var data = gen.CreateQrCode(url, QRCodeGenerator.ECCLevel.Q);
         using var qr = new PngByteQRCode(data);
         qrCodeAsBase64 = $"data:image/png;base64,{Convert.ToBase64String(qr.GetGraphic(20))}";
     }
 
-    private async Task HandleApprovalAsync() 
-    { 
-        await UpdateWorkOrderStatusAsync("待管理者核銷", "主管審核通過"); 
-        _navigationManager.NavigateTo("/supervisor/dashboard"); 
+    private async Task HandleApprovalAsync()
+    {
+        await UpdateWorkOrderStatusAsync("待管理者核銷", "主管審核通過");
+        _navigationManager.NavigateTo("/supervisor/dashboard");
     }
-    
-    private async Task HandleRejectionAsync() 
-    { 
-        await UpdateWorkOrderStatusAsync("處理中", "主管審核退回", actionModel.Notes); 
-        _navigationManager.NavigateTo("/supervisor/dashboard"); 
+
+    private async Task HandleRejectionAsync()
+    {
+        await UpdateWorkOrderStatusAsync("處理中", "主管審核退回", actionModel.Notes);
+        _navigationManager.NavigateTo("/supervisor/dashboard");
     }
-    
-    private async Task HandleManagerRejectionAsync() 
-    { 
-        await UpdateWorkOrderStatusAsync("已退回", "管理者退回重審", actionModel.Notes); 
-        _navigationManager.NavigateTo("/manager/dashboard"); 
+
+    private async Task HandleManagerRejectionAsync()
+    {
+        await UpdateWorkOrderStatusAsync("已退回", "管理者退回重審", actionModel.Notes);
+        _navigationManager.NavigateTo("/manager/dashboard");
     }
-    
-    private async Task HandleWriteOffAsync() 
-    { 
-        await UpdateWorkOrderStatusAsync("已完成", "管理者完成核銷"); 
-        _navigationManager.NavigateTo("/manager/dashboard"); 
+
+    private async Task HandleWriteOffAsync()
+    {
+        await UpdateWorkOrderStatusAsync("已完成", "管理者完成核銷");
+        _navigationManager.NavigateTo("/manager/dashboard");
     }
 
     private async Task UpdateWorkOrderStatusAsync(string s, string act, string? note = null, Action<WorkOrder>? addAct = null)
     {
         if (workOrder is null) return;
-        await using var scope = ServiceProvider.CreateAsyncScope(); 
-        var um = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>(); 
-        var ln = scope.ServiceProvider.GetRequiredService<LineNotifyService>(); 
+        await using var scope = ServiceProvider.CreateAsyncScope();
+        var um = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+        var ln = scope.ServiceProvider.GetRequiredService<LineNotifyService>();
         var ctx = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<ApplicationDbContext>>().CreateDbContextAsync();
         var u = await um.GetUserAsync((await _authenticationStateProvider.GetAuthenticationStateAsync()).User);
         var o = await ctx.WorkOrders.Include(w => w.Assignments).ThenInclude(a => a.User).FirstOrDefaultAsync(w => w.Id == workOrder.Id);
-        
+
         if (o is null) return;
-        
-        o.Status = s; 
-        o.UpdatedAt = DateTime.Now; 
+
+        o.Status = s;
+        o.UpdatedAt = DateTime.Now;
         addAct?.Invoke(o);
-        ctx.WorkOrderLogs.Add(new WorkOrderLog { WorkOrderId = o.Id, OperatorId = u?.Id, Action = act, Comment = note }); 
+        ctx.WorkOrderLogs.Add(new WorkOrderLog { WorkOrderId = o.Id, OperatorId = u?.Id, Action = act, Comment = note, Timestamp = DateTime.Now });
         await ctx.SaveChangesAsync();
-        
+        NotifierService.NotifyUpdate();
+
         try
         {
-            var p = o.Assignments.FirstOrDefault(a => a.IsPrimary)?.User; 
-            var url = $"{Configuration["ApplicationSettings:BaseUrl"]}/workorders/details/{o.Id}?openExternalBrowser=1";
-            if (act == "主管審核通過") 
-            { 
-                if (p != null && !string.IsNullOrEmpty(p.LineUserId)) await ln.SendPushMessageAsync(p.LineUserId, $"案件進度：主管審核通過。\n{url}"); 
-                foreach (var m in await um.Users.Where(x => x.IsManager && !string.IsNullOrEmpty(x.LineUserId)).ToListAsync()) _ = ln.SendPushMessageAsync(m.LineUserId, $"待核銷：{o.Title}\n{url}"); 
+            var p = o.Assignments.FirstOrDefault(a => a.IsPrimary)?.User;
+            var url = $"{GetPublicBaseUrl()}/workorders/details/{o.Id}?openExternalBrowser=1";
+
+            if (act == "主管審核通過")
+            {
+                if (p != null && !string.IsNullOrEmpty(p.LineUserId))
+                {
+                    var msg1 = $@"【案件進度：待核銷】
+主管已審核通過此案件，準備進行後續作業。
+
+📌 案件編號：#{o.Id:D6}
+🏢 客戶名稱：{o.CustomerName}
+📝 案件標題：{o.Title}
+
+👉 查看進度：
+{url}";
+                    await ln.SendPushMessageAsync(p.LineUserId, msg1);
+                }
+
+                var msg2 = $@"【待核銷通知】
+主管已審核通過此案件，請進行後續核銷與結案作業。
+
+📌 案件編號：#{o.Id:D6}
+🏢 客戶名稱：{o.CustomerName}
+📝 案件標題：{o.Title}
+
+👉 前往處理核銷：
+{url}";
+                foreach (var m in await um.Users.Where(x => x.IsManager && !string.IsNullOrEmpty(x.LineUserId)).ToListAsync())
+                {
+                    _ = ln.SendPushMessageAsync(m.LineUserId, msg2);
+                }
             }
-            else if (act == "主管審核退回") 
-            { 
-                if (p != null && !string.IsNullOrEmpty(p.LineUserId)) await ln.SendPushMessageAsync(p.LineUserId, $"被退回：{note}\n{url}"); 
+            else if (act == "主管審核退回" || act == "管理者退回重審")
+            {
+                if (p != null && !string.IsNullOrEmpty(p.LineUserId))
+                {
+                    var msg = $@"【案件遭退回通知】
+您的案件已被退回，請查看原因並重新處理。
+
+📌 案件編號：#{o.Id:D6}
+🏢 客戶名稱：{o.CustomerName}
+📝 案件標題：{o.Title}
+⚠️ 退回原因：{note}
+
+👉 查看詳情與補件：
+{url}";
+                    await ln.SendPushMessageAsync(p.LineUserId, msg);
+                }
             }
-            else if (act == "管理者退回重審") 
-            { 
-                if (p != null && !string.IsNullOrEmpty(p.LineUserId)) await ln.SendPushMessageAsync(p.LineUserId, $"退回重審：{note}\n{url}"); 
-            }
-            else if (act == "管理者完成核銷") 
-            { 
-                if (p != null && !string.IsNullOrEmpty(p.LineUserId)) await ln.SendPushMessageAsync(p.LineUserId, $"已結案：{o.Title}"); 
+            else if (act == "管理者完成核銷")
+            {
+                if (p != null && !string.IsNullOrEmpty(p.LineUserId))
+                {
+                    var msg = $@"【案件結案通知】
+此案件已完成核銷並正式結案，辛苦了！
+
+📌 案件編號：#{o.Id:D6}
+🏢 客戶名稱：{o.CustomerName}
+📝 案件標題：{o.Title}
+
+👉 查看結案存檔：
+{url}";
+                    await ln.SendPushMessageAsync(p.LineUserId, msg);
+                }
             }
         }
         catch { }
-        
-        if (act.Contains("主管審核通過") || act.Contains("管理者完成核銷")) 
-        { 
-            await InvokeAsync(() => _navigationManager.NavigateTo("/supervisor/dashboard", true)); 
-            return; 
+
+        if (act.Contains("主管審核通過") || act.Contains("管理者完成核銷"))
+        {
+            await InvokeAsync(() => _navigationManager.NavigateTo("/supervisor/dashboard", true));
+            return;
         }
-        
-        await OnInitializedAsync(); 
+
+        await OnInitializedAsync();
         await InvokeAsync(StateHasChanged);
     }
 
-    private string GetStatusBadgeClass(string s) 
-    { 
-        return s switch { "待指派" => "bg-secondary", "處理中" => "bg-primary", "待主管審核" => "bg-warning text-dark", "待管理者核銷" => "bg-info text-dark", "已完成" => "bg-success", "已退回" => "bg-danger", _ => "bg-dark" }; 
+    private string GetStatusBadgeClass(string s)
+    {
+        return s switch { "待指派" => "bg-secondary", "處理中" => "bg-primary", "待主管審核" => "bg-warning text-dark", "待管理者核銷" => "bg-info text-dark", "已完成" => "bg-success", "已退回" => "bg-danger", _ => "bg-dark" };
     }
 
-    public class AssignmentFormModel 
-    { 
-        [Required] public List<string> SelectedEngineerIds => SelectedEngineers.Where(k => k.Value).Select(k => k.Key).ToList(); 
-        [Required] public string? PrimaryEngineerId { get; set; } 
-        public Dictionary<string, bool> SelectedEngineers { get; set; } = new(); 
-    }
-    
-    public class ActionModel 
-    { 
-        [Required] public string? Notes { get; set; } 
-    }
-    
-    private class PreviewPhoto 
-    { 
-        public string Id { get; set; } = Guid.NewGuid().ToString(); 
-        public string FileName { get; set; } = ""; 
-        public string Base64Data { get; set; } = ""; 
-        public string? Category { get; set; } 
-        public string? CustomNote { get; set; } 
-    }
-    
-    public class PdfPreviewResponse 
-    { 
-        public string? Base64Data { get; set; } 
-        public string? FileName { get; set; } 
-        public string? ErrorMessage { get; set; } 
-    }
-    
-    public class ScheduleFormModel 
-    { 
-        [Required] public DateTime StartDate { get; set; } = DateTime.Today; 
-        [Required] public DateTime EndDate { get; set; } = DateTime.Today; 
-    }
-    
-    public async ValueTask DisposeAsync() 
-    { 
-        try 
-        { 
-            if (signatureModule != null) await signatureModule.DisposeAsync(); 
-            if (pdfModule != null) await pdfModule.DisposeAsync(); 
-        } 
-        catch { } 
-    }
-    
-    private List<FieldRecordDraft> myDrafts = new();
-    private int selectedDraftId; 
-    private bool isImportingDraft = false;
-    
-    private async Task LoadMyDraftsAsync()
+    public class AssignmentFormModel
     {
-        var auth = await _authenticationStateProvider.GetAuthenticationStateAsync(); 
-        if (auth.User.Identity == null || !auth.User.Identity.IsAuthenticated) return;
-        
-        using var scope = ScopeFactory.CreateScope(); 
-        var um = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>(); 
-        var ctx = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        
-        var user = await um.GetUserAsync(auth.User); 
-        if (user == null) return;
-        
-        myDrafts = await ctx.FieldRecordDrafts.Include(d => d.Photos).Where(d => d.CreatorId == user.Id).OrderByDescending(d => d.CreatedAt).ToListAsync();
+        [Required] public List<string> SelectedEngineerIds => SelectedEngineers.Where(k => k.Value).Select(k => k.Key).ToList();
+        [Required] public string? PrimaryEngineerId { get; set; }
+        public Dictionary<string, bool> SelectedEngineers { get; set; } = new();
     }
-    
-    private async Task ImportDraftAsync()
+
+    public class ActionModel
     {
-        if (selectedDraftId == 0) return; 
-        isImportingDraft = true; 
-        errorMessage = null; 
-        StateHasChanged();
-        
+        [Required] public string? Notes { get; set; }
+    }
+
+    private class PreviewPhoto
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString();
+        public string FileName { get; set; } = "";
+        public string Base64Data { get; set; } = "";
+        public string? Category { get; set; }
+        public string? CustomNote { get; set; }
+    }
+
+    public class PdfPreviewResponse
+    {
+        public string? Base64Data { get; set; }
+        public string? FileName { get; set; }
+        public string? ErrorMessage { get; set; }
+    }
+
+    public class ScheduleFormModel
+    {
+        [Required] public DateTime StartDate { get; set; } = DateTime.Today;
+        [Required] public DateTime EndDate { get; set; } = DateTime.Today;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
         try
         {
-            using var scope = ScopeFactory.CreateScope(); 
+            if (signatureModule != null) await signatureModule.DisposeAsync();
+            if (pdfModule != null) await pdfModule.DisposeAsync();
+        }
+        catch { }
+    }
+
+    private List<FieldRecordDraft> myDrafts = new();
+    private int selectedDraftId;
+    private bool isImportingDraft = false;
+
+    private async Task LoadMyDraftsAsync()
+    {
+        var auth = await _authenticationStateProvider.GetAuthenticationStateAsync();
+        if (auth.User.Identity == null || !auth.User.Identity.IsAuthenticated) return;
+
+        using var scope = ScopeFactory.CreateScope();
+        var um = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+        var ctx = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+
+        var user = await um.GetUserAsync(auth.User);
+        if (user == null) return;
+
+        myDrafts = await ctx.FieldRecordDrafts.Include(d => d.Photos).Where(d => d.CreatorId == user.Id).OrderByDescending(d => d.CreatedAt).ToListAsync();
+    }
+
+    private async Task ImportDraftAsync()
+    {
+        if (selectedDraftId == 0) return;
+        isImportingDraft = true;
+        errorMessage = null;
+        StateHasChanged();
+
+        try
+        {
+            using var scope = ScopeFactory.CreateScope();
             var ctx = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var d = await ctx.FieldRecordDrafts.Include(x => x.Photos).FirstOrDefaultAsync(x => x.Id == selectedDraftId); 
-            
+            var d = await ctx.FieldRecordDrafts.Include(x => x.Photos).FirstOrDefaultAsync(x => x.Id == selectedDraftId);
+
             if (d == null) return;
-            
-            if (!string.IsNullOrWhiteSpace(d.EngineerNotes)) 
+
+            if (!string.IsNullOrWhiteSpace(d.EngineerNotes))
             {
                 workOrder.EngineerNotes = string.IsNullOrWhiteSpace(workOrder.EngineerNotes) ? d.EngineerNotes : $"{workOrder.EngineerNotes}\n\n【匯入】\n{d.EngineerNotes}";
             }
             if (d.Photos != null && d.Photos.Any())
             {
-                var root = Configuration["FileStorageSettings:UploadsRootPath"]; 
+                var root = Configuration["FileStorageSettings:UploadsRootPath"];
                 int c = 0;
                 foreach (var p in d.Photos)
                 {
-                    try 
-                    { 
-                        var rp = p.FilePath.Replace("/uploads", "", StringComparison.OrdinalIgnoreCase).TrimStart('/', '\\'); 
-                        var fp = Path.Combine(root, rp); 
-                        if (File.Exists(fp)) 
-                        { 
-                            previewPhotos.Add(new PreviewPhoto { FileName = Path.GetFileName(p.FilePath), Base64Data = $"data:image/jpeg;base64,{Convert.ToBase64String(await File.ReadAllBytesAsync(fp))}", Category = p.Category, CustomNote = p.CustomNote }); 
-                            c++; 
-                        } 
-                    } 
+                    try
+                    {
+                        var rp = p.FilePath.Replace("/uploads", "", StringComparison.OrdinalIgnoreCase).TrimStart('/', '\\');
+                        var fp = Path.Combine(root, rp);
+                        if (File.Exists(fp))
+                        {
+                            previewPhotos.Add(new PreviewPhoto { FileName = Path.GetFileName(p.FilePath), Base64Data = $"data:image/jpeg;base64,{Convert.ToBase64String(await File.ReadAllBytesAsync(fp))}", Category = p.Category, CustomNote = p.CustomNote });
+                            c++;
+                        }
+                    }
                     catch { }
                 }
-                d.ImportedWorkOrderId = workOrder.Id; 
+                d.ImportedWorkOrderId = workOrder.Id;
                 await ctx.SaveChangesAsync();
             }
         }
-        catch (Exception ex) 
-        { 
-            errorMessage = ex.Message; 
-        } 
-        finally 
-        { 
-            isImportingDraft = false; 
-            selectedDraftId = 0; 
-            StateHasChanged(); 
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            isImportingDraft = false;
+            selectedDraftId = 0;
+            StateHasChanged();
         }
     }
-    
-    private void RecordTime(Stopwatch sw, string name) 
-    { 
-        sw.Stop(); 
-        detailedLog += $" -> {name}: {sw.ElapsedMilliseconds} ms\n"; 
-        sw.Restart(); 
+
+    private void RecordTime(Stopwatch sw, string name)
+    {
+        sw.Stop();
+        detailedLog += $" -> {name}: {sw.ElapsedMilliseconds} ms\n";
+        sw.Restart();
     }
-    
-    private bool IsVideoFile(string? path) 
-    { 
-        if (string.IsNullOrWhiteSpace(path)) return false; 
-        return new[] { ".mp4", ".mov", ".avi", ".webm" }.Contains(Path.GetExtension(path).ToLower()); 
+
+    private bool IsVideoFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        return new[] { ".mp4", ".mov", ".avi", ".webm" }.Contains(Path.GetExtension(path).ToLower());
     }
-    
-    private bool IsImageFile(string? path) 
-    { 
-        if (string.IsNullOrWhiteSpace(path)) return false; 
-        return new[] { ".jpg", ".jpeg", ".png", ".gif", ".webp" }.Contains(Path.GetExtension(path).ToLower()); 
+
+    private bool IsImageFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        return new[] { ".jpg", ".jpeg", ".png", ".gif", ".webp" }.Contains(Path.GetExtension(path).ToLower());
     }
 }

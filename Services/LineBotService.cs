@@ -9,11 +9,11 @@ using System.Text.Json.Serialization;
 using WorkOrderSystem.Data;
 using WorkOrderSystem.Models;
 using WorkOrderSystem.Models.Line;
-using System.Net; // 用於 UrlEncode
+using System.Net;
+using System.Net.Http.Json;
 
 namespace WorkOrderSystem.Services
 {
-
     public class LineBotService
     {
         private readonly IServiceProvider _serviceProvider;
@@ -22,6 +22,7 @@ namespace WorkOrderSystem.Services
         private readonly string? _channelSecret;
         private readonly string? _channelAccessToken;
         private readonly IWebHostEnvironment _webHostEnvironment;
+        private readonly DashboardNotifierService _notifierService;
 
         private static readonly JsonSerializerOptions _jsonSerializerOptions = new JsonSerializerOptions
         {
@@ -29,12 +30,13 @@ namespace WorkOrderSystem.Services
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
         };
 
-        public LineBotService(IServiceProvider serviceProvider, IConfiguration configuration, HttpClient httpClient, IWebHostEnvironment webHostEnvironment)
+        public LineBotService(IServiceProvider serviceProvider, IConfiguration configuration, HttpClient httpClient, IWebHostEnvironment webHostEnvironment, DashboardNotifierService notifierService)
         {
             _serviceProvider = serviceProvider;
             _configuration = configuration;
             _httpClient = httpClient;
             _webHostEnvironment = webHostEnvironment;
+            _notifierService = notifierService;
 
             _channelSecret = _configuration["LineBotSettings:ChannelSecret"];
             _channelAccessToken = _configuration["LineBotSettings:ChannelAccessToken"];
@@ -180,7 +182,6 @@ namespace WorkOrderSystem.Services
                 conversation.CollectedDataJson = JsonSerializer.Serialize(new WorkOrderFormData(), _jsonSerializerOptions);
                 await SendReplyMessageAsync(replyToken, "好的，即將為您建立報修單。\n請問您的單位/公司名稱是？");
             }
-            // ✨ 新增：查報價功能 ✨
             else if (text.StartsWith("查報價"))
             {
                 var keyword = text.Replace("查報價", "").Trim();
@@ -216,7 +217,6 @@ namespace WorkOrderSystem.Services
             }
         }
 
-        // ✨ 新增：處理搜尋與回傳 Flex Message 的方法
         private async Task HandleQuotationSearchAsync(string replyToken, string keyword)
         {
             if (string.IsNullOrEmpty(keyword))
@@ -225,14 +225,11 @@ namespace WorkOrderSystem.Services
                 return;
             }
 
-            // 使用 Scope 解析 Service
             await using var scope = _serviceProvider.CreateAsyncScope();
             var quotationService = scope.ServiceProvider.GetRequiredService<IQuotationFileService>();
 
             try
             {
-                // 呼叫現有的報價單搜尋服務
-                // 參數：filterByCustomer=true, customerName=關鍵字, year=null(搜全部)
                 var results = await quotationService.ListQuotationsAsync(
                     filterByCustomer: true,
                     customerName: keyword,
@@ -241,7 +238,6 @@ namespace WorkOrderSystem.Services
 
                 if (results != null && results.Any())
                 {
-                    // 建立並發送 Flex Message
                     await SendQuotationCarouselAsync(replyToken, results);
                 }
                 else
@@ -256,18 +252,15 @@ namespace WorkOrderSystem.Services
             }
         }
 
-        // ✨ 新增：產生並發送報價單 Flex Message
         private async Task SendQuotationCarouselAsync(string replyToken, List<QuotationSelectItem> items)
         {
             if (string.IsNullOrEmpty(_channelAccessToken)) return;
 
-            var displayItems = items.Take(10).ToList(); // 取前 10 筆
+            var displayItems = items.Take(10).ToList();
             var baseUrl = _configuration["ApplicationSettings:BaseUrl"];
 
-            // 建構 Flex Carousel 的匿名物件結構
             var bubbles = displayItems.Select(item =>
             {
-                // 組合下載連結 (需建立 LineFileController)
                 var downloadUrl = $"{baseUrl}/api/line/files/download/{WebUtility.UrlEncode(item.Value)}";
 
                 return new
@@ -330,7 +323,6 @@ namespace WorkOrderSystem.Services
             await SendFlexMessageAsync(replyToken, flexMessage);
         }
 
-        // ✨ 新增：發送 Flex Message 的底層方法
         private async Task SendFlexMessageAsync(string replyToken, object flexMessageContent)
         {
             if (string.IsNullOrEmpty(_channelAccessToken)) return;
@@ -343,8 +335,7 @@ namespace WorkOrderSystem.Services
                 messages = new[] { flexMessageContent }
             };
 
-            var content = new StringContent(JsonSerializer.Serialize(requestBody, _jsonSerializerOptions), Encoding.UTF8, "application/json");
-            var response = await _httpClient.PostAsync("https://api.line.me/v2/bot/message/reply", content);
+            var response = await _httpClient.PostAsJsonAsync("https://api.line.me/v2/bot/message/reply", requestBody, _jsonSerializerOptions);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -530,6 +521,7 @@ namespace WorkOrderSystem.Services
 
                 context.WorkOrders.Add(newWorkOrder);
                 await context.SaveChangesAsync();
+                _notifierService.NotifyUpdate();
 
                 if (formData.PhotoPaths.Any())
                 {
@@ -561,7 +553,17 @@ namespace WorkOrderSystem.Services
                         var baseUrl = _configuration["ApplicationSettings:BaseUrl"];
                         var workOrderUrl = $"{baseUrl}/workorders/details/{newWorkOrder.Id}?openExternalBrowser=1";
                         var requesterName = lineDisplayName ?? "N/A";
-                        var message = $"【新派工申請通知】\n申請人：{requesterName} (LINE)\n標題：{newWorkOrder.Title}\n\n請盡速前往系統進行指派：\n{workOrderUrl}";
+
+                        var message = $@"【新派工申請通知】
+有一筆來自 LINE 的新派工申請，等待指派。
+
+📌 案件編號：#{newWorkOrder.Id:D6}
+🏢 客戶名稱：{newWorkOrder.CustomerName}
+📝 案件標題：{newWorkOrder.Title}
+👤 申請人：{requesterName} (LINE)
+
+👉 前往查看與指派：
+{workOrderUrl}";
 
                         foreach (var lineId in recipientLineIds)
                         {
@@ -653,8 +655,7 @@ namespace WorkOrderSystem.Services
                 messages = new[] { new { type = "text", text = message } }
             };
 
-            var content = new StringContent(JsonSerializer.Serialize(requestBody, _jsonSerializerOptions), Encoding.UTF8, "application/json");
-            var response = await _httpClient.PostAsync("https://api.line.me/v2/bot/message/reply", content);
+            var response = await _httpClient.PostAsJsonAsync("https://api.line.me/v2/bot/message/reply", requestBody, _jsonSerializerOptions);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -676,16 +677,13 @@ namespace WorkOrderSystem.Services
             };
 
             var requestBody = new { replyToken, messages = new[] { message } };
-            var jsonPayload = JsonSerializer.Serialize(requestBody, _jsonSerializerOptions);
 
-            var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
-            var response = await _httpClient.PostAsync("https://api.line.me/v2/bot/message/reply", content);
+            var response = await _httpClient.PostAsJsonAsync("https://api.line.me/v2/bot/message/reply", requestBody, _jsonSerializerOptions);
 
             if (!response.IsSuccessStatusCode)
             {
                 var errorContent = await response.Content.ReadAsStringAsync();
                 Console.WriteLine($"[錯誤] 發送 LINE Quick Reply 訊息失敗: {errorContent}");
-                Console.WriteLine($"[偵錯] Payload 內容: {jsonPayload}");
             }
         }
 

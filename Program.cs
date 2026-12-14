@@ -20,6 +20,8 @@ using WorkOrderSystem.Data;
 using WorkOrderSystem.Models;
 using WorkOrderSystem.Services;
 using System.IO.Compression;
+using Microsoft.AspNetCore.DataProtection; // ✨ [新增] 引入資料保護套件
+
 // ==========================================
 // ✨ [關鍵修正] 徹底解決 Windows 服務的 System32 路徑綁架
 // 強制將 C# 底層的當前目錄設為程式所在資料夾，避免檔案存取異常崩潰
@@ -106,6 +108,9 @@ builder.Services.AddRazorComponents()
         options.DetailedErrors = true;
     });
 
+builder.Services.AddHttpClient();
+builder.Services.Configure<LineBotMonitorOptions>(
+    builder.Configuration.GetSection("LineBotMonitor"));
 builder.Services.Configure<Microsoft.AspNetCore.SignalR.HubOptions>(options =>
 {
     options.MaximumReceiveMessageSize = 1024 * 1024; // 1 MB
@@ -116,7 +121,7 @@ builder.Services.AddScoped<IdentityUserAccessor>();
 builder.Services.AddScoped<IdentityRedirectManager>();
 builder.Services.AddScoped<AuthenticationStateProvider, IdentityRevalidatingAuthenticationStateProvider>();
 builder.Services.AddSingleton<LedService>();
-
+builder.Services.AddSingleton<DashboardNotifierService>();
 builder.Services.AddAuthentication(options =>
 {
     options.DefaultScheme = IdentityConstants.ApplicationScheme;
@@ -168,6 +173,15 @@ builder.Services.AddScoped<QuotationBotService>();
 builder.Services.AddApexCharts();
 builder.Services.AddControllers();
 
+// ==========================================
+// ✨ [終極防護] 強制將登入與連線的加密金鑰存放在實體資料夾
+// 確保 Windows 服務重啟後，或是從 CLI 切換到服務時，加解密金鑰不會失效
+// ==========================================
+var keyPath = Path.Combine(AppContext.BaseDirectory, "SharedKeys");
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(keyPath))
+    .SetApplicationName("WorkOrderSystem");
+
 var app = builder.Build();
 
 // ==========================================
@@ -195,6 +209,8 @@ using (var scope = app.Services.CreateScope())
 if (app.Environment.IsDevelopment())
 {
     app.UseMigrationsEndPoint();
+    // ✨ [新增] 補回：允許在本機進行 WebAssembly 除錯
+    app.UseWebAssemblyDebugging();
 }
 else
 {
@@ -209,6 +225,9 @@ app.UseStaticFiles(new StaticFileOptions
     ServeUnknownFileTypes = true,
     DefaultContentType = "text/plain"
 });
+
+// ✨ [新增] 補回：允許伺服器提供 _framework 底下的 Wasm 核心檔案給 SurveyApp
+app.UseBlazorFrameworkFiles();
 
 app.UseCors("AllowAll");
 app.UseRouting();
@@ -320,5 +339,8 @@ app.MapGet("/api/download/photos/{token:guid}", async (Guid token, ApplicationDb
     memoryStream.Position = 0;
     return Results.File(memoryStream, "application/zip", $"工單附件照片_{workOrder.Id}.zip");
 }).AllowAnonymous();
+
+// ✨ [新增] 補回：將所有 Server 找不到的路由（例如 /site-survey）導向 SurveyApp PWA 處理
+app.MapFallbackToFile("index.html");
 
 app.Run();

@@ -1,5 +1,5 @@
 ﻿@page "/manager/dashboard"
-@* ✨ [關鍵修改] 關閉預先渲染 (prerender: false)，徹底終結雙重生命週期造成的二次閃爍 ✨ *@
+@* ✨ 關閉預先渲染 (prerender: false)，徹底終結雙重生命週期造成的二次閃爍 *@
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 
 @using Microsoft.AspNetCore.Authorization
@@ -24,7 +24,7 @@
 @inject IConfiguration Configuration
 @inject ILogger<ManagerDashboard> Logger
 
-<PageTitle>派工管理</PageTitle>
+<PageTitle>派工管理與批次審核中心</PageTitle>
 
 @* --- CSS 樣式 --- *@
 <style>
@@ -135,7 +135,7 @@
         overflow-y: auto;
     }
 
-    /* ✨ 徹底移除所有區塊、表格、卡片的點擊下潛/縮放特效 ✨ */
+    /* 徹底移除所有區塊、表格、卡片的點擊下潛/縮放特效 */
     .group-header {
         cursor: pointer;
         user-select: none;
@@ -147,9 +147,9 @@
 
         .group-header:active, .group-header:focus, .group-header:focus-visible,
         .card:active, .table tr:active, .table td:active, .task-card-mobile:active {
-            transform: none !important; /* 核心：不准下沉或縮放 */
-            filter: none !important; /* 核心：不准變暗 */
-            outline: none !important; /* 移除外框 */
+            transform: none !important;
+            filter: none !important;
+            outline: none !important;
             box-shadow: none !important;
         }
 
@@ -172,22 +172,108 @@
         .group-header.bg-info:active {
             background-color: var(--bs-info) !important;
         }
+
+        .group-header.bg-warning:active {
+            background-color: var(--bs-warning) !important;
+        }
+
+    /* ✨ 批次審核展開預覽面板樣式 */
+    .quick-inspect-row {
+        background-color: #fcfcfd !important;
+        border-bottom: 2px solid #dee2e6;
+    }
+
+    .quick-inspect-box {
+        background-color: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-left: 4px solid #0d6efd;
+        border-radius: 8px;
+        padding: 14px;
+        margin: 6px 10px 12px 10px;
+        box-shadow: 0 2px 6px rgba(0,0,0,0.04);
+    }
+
+    .inspect-photo-thumb {
+        width: 85px;
+        height: 85px;
+        object-fit: cover;
+        border-radius: 6px;
+        border: 1px solid #dee2e6;
+        cursor: zoom-in;
+        transition: transform 0.15s;
+    }
+
+        .inspect-photo-thumb:hover {
+            transform: scale(1.06);
+            border-color: #0d6efd;
+        }
+
+    .batch-toolbar {
+        background-color: #f8f9fa;
+        border-bottom: 2px solid #dee2e6;
+        padding: 10px 16px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .batch-checkbox {
+        width: 1.25rem;
+        height: 1.25rem;
+        cursor: pointer;
+    }
+
+    .lightbox-overlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vw;
+        height: 100vh;
+        background: rgba(0,0,0,0.9);
+        z-index: 3050;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        padding: 20px;
+    }
+
+    .lightbox-img {
+        max-width: 95%;
+        max-height: 82vh;
+        object-fit: contain;
+        border-radius: 6px;
+        border: 2px solid #444;
+    }
 </style>
 
 @* --- 頂部切換區 --- *@
 <div class="row mb-3 g-2 align-items-center">
-    <div class="col-md-6">
+    <div class="col-md-5">
         <div class="input-group">
             <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
             <input type="text" class="form-control" placeholder="搜尋工單 (標題、客戶、申請人...)"
                    @bind="searchText" @bind:event="oninput" @onkeyup="ApplyFiltersAndSort" />
+            @if (!string.IsNullOrEmpty(searchText))
+            {
+                <button class="btn btn-outline-secondary" type="button" @onclick="ClearSearch"><i class="bi bi-x-lg"></i></button>
+            }
         </div>
     </div>
 
-    <div class="col-md-6 text-end d-flex justify-content-end align-items-center gap-3">
+    <div class="col-md-7 text-end d-flex flex-wrap justify-content-end align-items-center gap-2">
+        @if (!string.IsNullOrEmpty(batchResultMessage))
+        {
+            <span class="badge bg-success py-2 px-3 fs-6 shadow-sm">
+                <i class="bi bi-check2-circle me-1"></i>@batchResultMessage
+            </span>
+        }
+
         @if (currentView == "List")
         {
-            <div class="form-check form-switch mb-0" title="切換分組或合併列表">
+            <div class="form-check form-switch mb-0 me-2" title="切換分組或合併列表">
                 <input class="form-check-input" type="checkbox" role="switch" id="groupViewSwitch"
                        checked="@isGroupedView" @onchange="ToggleGroupView" style="cursor:pointer">
                 <label class="form-check-label text-nowrap user-select-none" for="groupViewSwitch" style="cursor:pointer">
@@ -197,7 +283,7 @@
         }
         <div class="btn-group">
             <button class="btn @(currentView == "List" ? "btn-primary" : "btn-secondary")" @onclick='() => ChangeView("List")'>
-                <i class="bi bi-list-ul"></i> 列表
+                <i class="bi bi-list-ul"></i> 列表與批次審核
             </button>
             <button class="btn @(currentView == "Kanban" ? "btn-primary" : "btn-secondary")" @onclick='() => ChangeView("Kanban")'>
                 <i class="bi bi-kanban"></i> 看板
@@ -239,14 +325,24 @@ else
     {
         @if (isGroupedView)
         {
-            @RenderCollapsibleGroup("Rejected", "已退回 / 需重審工單", "text-white bg-danger", filteredOrders.Where(w => w.Status == "已退回").ToList())
-            @RenderCollapsibleGroup("ToAssign", "待指派工單列表", "text-white bg-dark", filteredOrders.Where(w => w.Status == "待指派").ToList())
-            @RenderCollapsibleGroup("InProgress", "處理中 / 待審核工單列表", "text-dark bg-info bg-opacity-25", filteredOrders.Where(w => w.Status == "處理中" || w.Status == "待主管審核").ToList())
-            @RenderCollapsibleGroup("ToBill", "待核銷工單列表", "text-white bg-success", filteredOrders.Where(w => w.Status == "待管理者核銷").ToList())
+            @* ✨ 1. 已退回 *@
+            @RenderCollapsibleGroup("Rejected", "已退回 / 需重審工單", "text-white bg-danger", filteredOrders.Where(w => w.Status == "已退回").ToList(), enableBatch: false)
+
+            @* ✨ 2. 待指派 *@
+            @RenderCollapsibleGroup("ToAssign", "待指派工單列表", "text-white bg-dark", filteredOrders.Where(w => w.Status == "待指派").ToList(), enableBatch: false)
+
+            @* ✨ 3. 待主管審核 (獨立分開，支援批次審核、LINE通知與極速內容展開) *@
+            @RenderCollapsibleGroup("ToReview", "待主管審核工單列表", "text-dark bg-warning", filteredOrders.Where(w => w.Status == "待主管審核").ToList(), enableBatch: (isSupervisor || isManager), batchMode: "Review")
+
+            @* ✨ 4. 處理中 (純施工/處理中案件) *@
+            @RenderCollapsibleGroup("InProgress", "處理中工單列表", "text-dark bg-info bg-opacity-25", filteredOrders.Where(w => w.Status == "處理中").ToList(), enableBatch: false)
+
+            @* ✨ 5. 待核銷 (支援管理者批次核銷、LINE通知與極速內容展開) *@
+            @RenderCollapsibleGroup("ToBill", "待核銷工單列表", "text-white bg-success", filteredOrders.Where(w => w.Status == "待管理者核銷").ToList(), enableBatch: isManager, batchMode: "Bill")
 
             @if (!filteredOrders.Any())
             {
-                 <div class="alert alert-info mt-3">目前沒有任何進行中的工單。</div>
+                <div class="alert alert-info mt-3">目前沒有任何符合條件的進行中工單。</div>
             }
         }
         else
@@ -254,146 +350,64 @@ else
             <h3>進行中工單總表 (@filteredOrders.Count)</h3>
             if (!filteredOrders.Any())
             {
-                 <div class="alert alert-info">目前沒有任何進行中的工單。</div>
+                <div class="alert alert-info">目前沒有任何進行中的工單。</div>
             }
             else
             {
-                @RenderWorkOrderTable(filteredOrders, "table-dark", showStatusColumn: true)
+                @RenderWorkOrderTable(filteredOrders, "table-dark", showStatusColumn: true, enableBatch: false, batchMode: "")
             }
         }
     }
 }
 
-@code {
-    private RenderFragment RenderCollapsibleGroup(string groupKey, string title, string headerClass, List<WorkOrder> orders) => __builder =>
-    {
-        if (orders.Any())
-        {
-            var isExpanded = sectionStates.ContainsKey(groupKey) ? sectionStates[groupKey] : true;
-            <div class="card mb-3 shadow-sm border-0">
-                <div class="card-header group-header @headerClass d-flex justify-content-between align-items-center py-2" @onclick="() => ToggleSection(groupKey)">
-                    <div class="d-flex align-items-center gap-2">
-                        <i class="bi @(isExpanded ? "bi-chevron-down" : "bi-chevron-right")"></i>
-                        <h5 class="mb-0 fw-bold">@title</h5>
-                        <span class="badge bg-light text-dark rounded-pill ms-2">@orders.Count</span>
-                    </div>
-                    <small class="text-white-50">點擊折疊/展開</small>
+@* --- 批次退回原因輸入 Modal --- *@
+@if (showBatchRejectModal)
+{
+    <div class="modal fade show" tabindex="-1" role="dialog" style="display: block;">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content shadow-lg border-0">
+                <div class="modal-header bg-danger text-white">
+                    <h5 class="modal-title"><i class="bi bi-arrow-return-left me-2"></i>批次退回工單 (共 @pendingBatchIds.Count 筆)</h5>
+                    <button type="button" class="btn-close btn-close-white" @onclick="() => showBatchRejectModal = false"></button>
                 </div>
-                @if (isExpanded)
-                {
-                    <div class="card-body p-0">
-                        @RenderWorkOrderTable(orders, "table-light", showStatusColumn: false)
+                <div class="modal-body">
+                    <p class="text-muted small mb-2">被退回的工單狀態將變更為「已退回」，並自動發送 LINE 通知給負責工程師與申請人。</p>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">請輸入退回原因 / 修正指示 <span class="text-danger">*</span>：</label>
+                        <textarea class="form-control" rows="4" placeholder="例如：請補齊完工後的設備正面照片、或補填寫工作日誌..." @bind="batchRejectReason"></textarea>
                     </div>
-                }
-            </div>
-        }
-    };
-
-    private RenderFragment RenderWorkOrderTable(List<WorkOrder> orders, string headerClass, bool showStatusColumn) => __builder =>
-    {
-        <div class="d-none d-md-block table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead class="@headerClass">
-                    <tr>
-                        <th class="sortable" @onclick='() => Sort("Type")' style="width: 100px;">案件資訊 @SortIcon("Type")</th>
-                        <th class="sortable" @onclick='() => Sort("Title")'>標題 @SortIcon("Title")</th>
-                        <th class="sortable" @onclick='() => Sort("Customer")'>客戶名稱 @SortIcon("Customer")</th>
-                        <th class="sortable" @onclick='() => Sort("Requester")'>申請人 @SortIcon("Requester")</th>
-                        <th class="sortable" @onclick='() => Sort("Date")' style="width: 140px;">建立日期 @SortIcon("Date")</th>
-                        @if (showStatusColumn)
-                        {
-                            <th class="sortable" @onclick='() => Sort("Status")' style="width: 100px;">狀態 @SortIcon("Status")</th>
-                        }
-                        <th style="width: 180px;">操作</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach (var wo in orders)
+                    @if (!string.IsNullOrEmpty(batchModalError))
                     {
-                        <tr>
-                            <td>@RenderStatusBadges(wo)</td>
-                            <td><div class="fw-bold text-truncate" style="max-width: 250px;" title="@wo.Title">@wo.Title</div></td>
-                            <td>
-                                @wo.CustomerName
-                                @if (!string.IsNullOrWhiteSpace(wo.Address))
-                                {
-                                    <a href="@($"https://www.google.com/maps/search/?api=1&query={System.Net.WebUtility.UrlEncode(wo.Address)}")" target="_blank" class="ms-1 text-danger" title="@wo.Address"><i class="bi bi-geo-alt-fill"></i></a>
-                                }
-                            </td>
-                            <td>@GetRequesterDisplayName(wo)</td>
-                            <td>@wo.CreatedAt.ToString("yyyy/MM/dd")<br /><small class="text-muted">@wo.CreatedAt.ToString("HH:mm")</small></td>
-                            @if (showStatusColumn)
-                            {
-                                <td>
-                                    @if (wo.Status == "已退回")
-                                    {
-                                        <span class="badge bg-danger">已退回</span>
-                                    }
-                                    else if (wo.Status == "待指派")
-                                    {
-                                        <span class="badge bg-primary">待指派</span>
-                                    }
-                                    else if (wo.Status == "處理中")
-                                    {
-                                        <span class="badge bg-info text-dark">處理中</span>
-                                    }
-                                    else if (wo.Status == "待主管審核")
-                                    {
-                                        <span class="badge bg-warning text-dark">待審核</span>
-                                    }
-                                    else if (wo.Status == "待管理者核銷")
-                                    {
-                                        <span class="badge bg-success">待核銷</span>
-                                    }
-                                    else
-                                    {
-                                        <span class="badge bg-secondary">@wo.Status</span>
-                                    }
-                                </td>
-                            }
-                            <td>
-                                <a href="/workorders/details/@wo.Id" class="btn btn-outline-primary btn-sm">詳情</a>
-                                @if (canPerformActions)
-                                {
-                                    <a href="/workorders/edit/@wo.Id" class="btn btn-outline-secondary btn-sm ms-1"><i class="bi bi-pencil"></i></a>
-                                    @if (isManager)
-                                    {
-                                        <button class="btn btn-outline-danger btn-sm ms-1" @onclick="() => DeleteWorkOrderAsync(wo.Id)"><i class="bi bi-trash"></i></button>
-                                    }
-                                }
-                            </td>
-                        </tr>
+                        <div class="alert alert-danger py-2 small">@batchModalError</div>
                     }
-                </tbody>
-            </table>
-        </div>
-
-        <div class="d-md-none p-2">
-            @foreach (var wo in orders)
-            {
-                <div class="card mb-3 task-card-mobile @(wo.Status switch { "待指派" => "border-assignment", "處理中" => "border-progress", "待主管審核" => "border-warning", "已退回" => "border-danger", "待管理者核銷" => "border-success", _ => "border-secondary" })">
-                    <div class="card-body p-3">
-                        <div class="d-flex justify-content-between align-items-start mb-2">
-                            <h5 class="card-title mb-0 fw-bold text-primary card-title-lg text-truncate" style="max-width: 70%;">@wo.Title</h5>
-                            <span class="badge bg-light text-dark border">@wo.Status</span>
-                        </div>
-                        <div class="mb-2 text-muted small"><i class="bi bi-building me-1"></i> @wo.CustomerName</div>
-                        <div class="d-flex justify-content-between align-items-center mb-3 text-secondary small">
-                            <span>@RenderStatusBadges(wo)</span>
-                            <span>@wo.CreatedAt.ToString("MM/dd HH:mm")</span>
-                        </div>
-                        <div class="d-flex gap-2">
-                            <a href="/workorders/details/@wo.Id" class="btn btn-primary w-100">詳情</a>
-                            @if (canPerformActions)
-                            {
-                                <a href="/workorders/edit/@wo.Id" class="btn btn-secondary w-25"><i class="bi bi-pencil"></i></a>
-                            }
-                        </div>
-                    </div>
                 </div>
-            }
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="() => showBatchRejectModal = false" disabled="@isProcessingBatch">取消</button>
+                    <button type="button" class="btn btn-danger fw-bold" @onclick="ConfirmBatchRejectAsync" disabled="@isProcessingBatch">
+                        @if (isProcessingBatch)
+                        {
+                            <span class="spinner-border spinner-border-sm me-1"></span>
+                        }
+                        確認退回並發送 LINE 通知
+                    </button>
+                </div>
+            </div>
         </div>
-    };
+    </div>
+    <div class="modal-backdrop fade show"></div>
+}
+
+@* --- 照片快速放大燈箱 --- *@
+@if (!string.IsNullOrEmpty(lightboxPhotoUrl))
+{
+    <div class="lightbox-overlay" @onclick="() => lightboxPhotoUrl = null">
+        <img src="@lightboxPhotoUrl" class="lightbox-img" @onclick:stopPropagation="true" />
+        @if (!string.IsNullOrEmpty(lightboxPhotoNote))
+        {
+            <div class="text-white mt-3 bg-dark bg-opacity-75 px-3 py-2 rounded">@lightboxPhotoNote</div>
+        }
+        <button class="btn btn-outline-light mt-3" @onclick="() => lightboxPhotoUrl = null">關閉預覽</button>
+    </div>
 }
 
 @if (showAssignModal)
@@ -445,6 +459,368 @@ else
 }
 
 @code {
+    private RenderFragment RenderCollapsibleGroup(string groupKey, string title, string headerClass, List<WorkOrder> orders, bool enableBatch = false, string batchMode = "") => __builder =>
+    {
+        if (orders.Any())
+        {
+            var isExpanded = sectionStates.ContainsKey(groupKey) ? sectionStates[groupKey] : true;
+            var groupOrderIds = orders.Select(o => o.Id).ToList();
+            var selectedInGroupCount = groupOrderIds.Count(id => selectedOrderIds.Contains(id));
+            var isAllGroupSelected = groupOrderIds.Any() && selectedInGroupCount == groupOrderIds.Count;
+            var isAllGroupInspected = groupOrderIds.Any() && groupOrderIds.All(id => expandedInspectIds.ContainsKey(id));
+
+            <div class="card mb-3 shadow-sm border-0">
+                <div class="card-header group-header @headerClass d-flex justify-content-between align-items-center py-2" @onclick="() => ToggleSection(groupKey)">
+                    <div class="d-flex align-items-center gap-2">
+                        <i class="bi @(isExpanded ? "bi-chevron-down" : "bi-chevron-right")"></i>
+                        <h5 class="mb-0 fw-bold">@title</h5>
+                        <span class="badge bg-light text-dark rounded-pill ms-2">@orders.Count</span>
+                        @if (enableBatch && selectedInGroupCount > 0)
+                        {
+                            <span class="badge bg-primary rounded-pill ms-1">已勾選 @selectedInGroupCount 筆</span>
+                        }
+                    </div>
+                    <small class="opacity-75">點擊折疊/展開</small>
+                </div>
+
+                @if (isExpanded)
+                {
+                    @* ✨ 批次審核 / 核銷控制工具列 *@
+                    @if (enableBatch)
+                    {
+                        <div class="batch-toolbar">
+                            <div class="d-flex align-items-center gap-3">
+                                <div class="form-check mb-0 d-flex align-items-center gap-2">
+                                    <input type="checkbox" class="form-check-input batch-checkbox mt-0"
+                                           id="selectAll-@groupKey"
+                                           checked="@isAllGroupSelected"
+                                           @onchange="(e) => ToggleSelectAllInGroup(groupOrderIds, (bool)(e.Value ?? false))" />
+                                    <label class="form-check-label fw-bold user-select-none" for="selectAll-@groupKey" style="cursor:pointer;">
+                                        全選本區 (@selectedInGroupCount / @orders.Count)
+                                    </label>
+                                </div>
+
+                                <button type="button" class="btn btn-sm @(isAllGroupInspected ? "btn-secondary" : "btn-outline-primary")"
+                                        @onclick="() => ToggleInspectAllInGroupAsync(groupOrderIds)"
+                                        disabled="@isLoadingInspect">
+                                    @if (isLoadingInspect)
+                                    {
+                                        <span class="spinner-border spinner-border-sm me-1"></span>
+                                    }
+                                    else
+                                    {
+                                        <i class="bi @(isAllGroupInspected ? "bi-arrows-collapse" : "bi-book-half") me-1"></i>
+                                    }
+                                    @(isAllGroupInspected ? "收合全部內容" : "展開全部內容審閱 (免進詳情頁)")
+                                </button>
+                            </div>
+
+                            <div class="d-flex align-items-center gap-2">
+                                @if (batchMode == "Review")
+                                {
+                                    <button type="button" class="btn btn-success btn-sm fw-bold px-3 shadow-sm"
+                                            disabled="@(selectedInGroupCount == 0 || isProcessingBatch)"
+                                            @onclick='() => ExecuteBatchApproveAsync(groupOrderIds, "Review")'>
+                                        @if (isProcessingBatch)
+                                        {
+                                            <span class="spinner-border spinner-border-sm me-1"></span>
+                                        }
+                                        <i class="bi bi-check-lg me-1"></i>批次審核通過並通知 (@selectedInGroupCount)
+                                    </button>
+                                }
+                                else if (batchMode == "Bill")
+                                {
+                                    <button type="button" class="btn btn-success btn-sm fw-bold px-3 shadow-sm"
+                                            disabled="@(selectedInGroupCount == 0 || isProcessingBatch)"
+                                            @onclick='() => ExecuteBatchApproveAsync(groupOrderIds, "Bill")'>
+                                        @if (isProcessingBatch)
+                                        {
+                                            <span class="spinner-border spinner-border-sm me-1"></span>
+                                        }
+                                        <i class="bi bi-cash-coin me-1"></i>批次核銷結案並通知 (@selectedInGroupCount)
+                                    </button>
+                                }
+
+                                <button type="button" class="btn btn-outline-danger btn-sm fw-bold px-3"
+                                        disabled="@(selectedInGroupCount == 0 || isProcessingBatch)"
+                                        @onclick="() => OpenBatchRejectModal(groupOrderIds)">
+                                    <i class="bi bi-arrow-return-left me-1"></i>批次退回 (@selectedInGroupCount)
+                                </button>
+                            </div>
+                        </div>
+                    }
+
+                    <div class="card-body p-0">
+                        @RenderWorkOrderTable(orders, "table-light", showStatusColumn: false, enableBatch: enableBatch, batchMode: batchMode)
+                    </div>
+                }
+            </div>
+        }
+    };
+
+    private RenderFragment RenderWorkOrderTable(List<WorkOrder> orders, string headerClass, bool showStatusColumn, bool enableBatch, string batchMode) => __builder =>
+    {
+        <div class="d-none d-md-block table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="@headerClass">
+                    <tr>
+                        @if (enableBatch)
+                        {
+                            <th style="width: 48px;" class="text-center">選取</th>
+                        }
+                        <th class="sortable" @onclick='() => Sort("Type")' style="width: 110px;">案件資訊 @SortIcon("Type")</th>
+                        <th class="sortable" @onclick='() => Sort("Title")'>標題 @SortIcon("Title")</th>
+                        <th class="sortable" @onclick='() => Sort("Customer")'>客戶名稱 @SortIcon("Customer")</th>
+                        <th>負責工程師</th>
+                        <th class="sortable" @onclick='() => Sort("Requester")'>申請人 @SortIcon("Requester")</th>
+                        <th class="sortable" @onclick='() => Sort("Date")' style="width: 130px;">建立日期 @SortIcon("Date")</th>
+                        @if (showStatusColumn)
+                        {
+                            <th class="sortable" @onclick='() => Sort("Status")' style="width: 100px;">狀態 @SortIcon("Status")</th>
+                        }
+                        <th style="width: 220px;">操作</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var wo in orders)
+                    {
+                        var isSelected = selectedOrderIds.Contains(wo.Id);
+                        var isInspected = expandedInspectIds.TryGetValue(wo.Id, out var inspectDetail);
+
+                        <tr class="@(isSelected ? "table-primary bg-opacity-25" : "")">
+                            @if (enableBatch)
+                            {
+                                <td class="text-center" @onclick:stopPropagation="true">
+                                    <input type="checkbox" class="form-check-input batch-checkbox"
+                                           checked="@isSelected"
+                                           @onchange="(e) => ToggleOrderSelection(wo.Id, (bool)(e.Value ?? false))" />
+                                </td>
+                            }
+                            <td>@RenderStatusBadges(wo)</td>
+                            <td>
+                                <div class="fw-bold text-truncate" style="max-width: 240px;" title="@wo.Title">
+                                    <span class="text-muted small me-1">#@wo.Id.ToString("D6")</span>@wo.Title
+                                </div>
+                            </td>
+                            <td>
+                                @wo.CustomerName
+                                @if (!string.IsNullOrWhiteSpace(wo.Address))
+                                {
+                                    <a href="@($"https://www.google.com/maps/search/?api=1&query={System.Net.WebUtility.UrlEncode(wo.Address)}")" target="_blank" class="ms-1 text-danger" title="@wo.Address"><i class="bi bi-geo-alt-fill"></i></a>
+                                }
+                            </td>
+                            <td>
+                                @if (wo.Assignments != null && wo.Assignments.Any())
+                                {
+                                    var primary = wo.Assignments.FirstOrDefault(a => a.IsPrimary) ?? wo.Assignments.First();
+                                    <span class="text-dark fw-semibold">@primary.User?.FullName</span>
+                                    @if (wo.Assignments.Count > 1)
+                                    {
+                                        <small class="text-muted ms-1">(+@(wo.Assignments.Count - 1))</small>
+                                    }
+                                }
+                                else
+                                {
+                                    <span class="text-muted small">未指派</span>
+                                }
+                            </td>
+                            <td>@GetRequesterDisplayName(wo)</td>
+                            <td>@wo.CreatedAt.ToString("yyyy/MM/dd")<br /><small class="text-muted">@wo.CreatedAt.ToString("HH:mm")</small></td>
+                            @if (showStatusColumn)
+                            {
+                                <td>
+                                    @if (wo.Status == "已退回")
+                                    {
+                                        <span class="badge bg-danger">已退回</span>
+                                    }
+                                    else if (wo.Status == "待指派")
+                                    {
+                                        <span class="badge bg-primary">待指派</span>
+                                    }
+                                    else if (wo.Status == "處理中")
+                                    {
+                                        <span class="badge bg-info text-dark">處理中</span>
+                                    }
+                                    else if (wo.Status == "待主管審核")
+                                    {
+                                        <span class="badge bg-warning text-dark">待審核</span>
+                                    }
+                                    else if (wo.Status == "待管理者核銷")
+                                    {
+                                        <span class="badge bg-success">待核銷</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-secondary">@wo.Status</span>
+                                    }
+                                </td>
+                            }
+                            <td>
+                                <div class="d-flex align-items-center gap-1">
+                                    @if (enableBatch)
+                                    {
+                                        <button type="button" class="btn @(isInspected ? "btn-info text-white" : "btn-outline-info") btn-sm"
+                                                title="免跳頁直接展開完工照片與日誌"
+                                                @onclick="() => ToggleSingleInspectAsync(wo.Id)">
+                                            <i class="bi @(isInspected ? "bi-eye-slash" : "bi-eye")"></i> 預覽
+                                        </button>
+                                    }
+                                    <a href="/workorders/details/@wo.Id" class="btn btn-outline-primary btn-sm">詳情</a>
+                                    @if (canPerformActions)
+                                    {
+                                        <a href="/workorders/edit/@wo.Id" class="btn btn-outline-secondary btn-sm"><i class="bi bi-pencil"></i></a>
+                                        @if (isManager)
+                                        {
+                                            <button class="btn btn-outline-danger btn-sm" @onclick="() => DeleteWorkOrderAsync(wo.Id)"><i class="bi bi-trash"></i></button>
+                                        }
+                                    }
+                                </div>
+                            </td>
+                        </tr>
+
+                        @* ✨ 行內展開審閱區 (顯示施工說明、日誌摘要、完工照片與單筆快速操作) *@
+                        @if (isInspected && inspectDetail != null)
+                        {
+                            <tr class="quick-inspect-row">
+                                <td colspan="9" class="p-0 border-0">
+                                    <div class="quick-inspect-box">
+                                        <div class="row g-3">
+                                            <div class="col-md-7">
+                                                <div class="d-flex flex-wrap gap-2 mb-2">
+                                                    <span class="badge bg-secondary"><i class="bi bi-calendar-check me-1"></i>完工時間：@(inspectDetail.CompletedAt?.ToString("yyyy/MM/dd HH:mm") ?? "未記錄")</span>
+                                                    <span class="badge bg-primary"><i class="bi bi-journal-text me-1"></i>施工日誌：@inspectDetail.LogCount 篇 (共 @inspectDetail.TotalManHours.ToString("0.##") 人時)</span>
+                                                    <span class="badge bg-dark"><i class="bi bi-images me-1"></i>總照片數：@inspectDetail.Photos.Count 張</span>
+                                                </div>
+
+                                                @if (!string.IsNullOrWhiteSpace(inspectDetail.Description))
+                                                {
+                                                    <div class="mb-2 small">
+                                                        <strong class="text-secondary">派工描述：</strong>
+                                                        <span class="text-dark">@inspectDetail.Description</span>
+                                                    </div>
+                                                }
+
+                                                @if (!string.IsNullOrWhiteSpace(inspectDetail.EngineerNotes))
+                                                {
+                                                    <div class="p-2 bg-light rounded border mb-2 small" style="white-space: pre-wrap;">
+                                                        <strong class="text-success"><i class="bi bi-check2-square me-1"></i>工程師回報 / 結案說明：</strong><br />@inspectDetail.EngineerNotes
+                                                    </div>
+                                                }
+
+                                                @if (inspectDetail.RecentLogs.Any())
+                                                {
+                                                    <div class="small">
+                                                        <strong class="text-secondary">近期施工日誌摘要：</strong>
+                                                        <ul class="list-unstyled mb-0 mt-1 ps-2 border-start border-2 border-info">
+                                                            @foreach (var logItem in inspectDetail.RecentLogs)
+                                                            {
+                                                                <li class="mb-1 text-dark">
+                                                                    <span class="badge bg-light text-dark border me-1">@logItem.DateStr (@logItem.HoursStr)</span>
+                                                                    @logItem.Summary
+                                                                </li>
+                                                            }
+                                                        </ul>
+                                                    </div>
+                                                }
+                                            </div>
+
+                                            <div class="col-md-5 d-flex flex-column justify-content-between">
+                                                <div>
+                                                    <strong class="small text-secondary d-block mb-1">現場與日誌照片預覽 (點擊放大)：</strong>
+                                                    @if (inspectDetail.Photos.Any())
+                                                    {
+                                                        <div class="d-flex flex-wrap gap-2">
+                                                            @foreach (var p in inspectDetail.Photos.Take(8))
+                                                            {
+                                                                <img src="@p.FilePath" class="inspect-photo-thumb"
+                                                                     loading="lazy" decoding="async"
+                                                                     title="@p.Note"
+                                                                     @onclick="() => OpenLightbox(p.FilePath, p.Note)" />
+                                                            }
+                                                            @if (inspectDetail.Photos.Count > 8)
+                                                            {
+                                                                <a href="/workorders/details/@wo.Id" class="d-flex align-items-center justify-content-center bg-light border rounded text-decoration-none text-secondary small fw-bold" style="width: 85px; height: 85px;">
+                                                                    +@((inspectDetail.Photos.Count - 8)) 張
+                                                                </a>
+                                                            }
+                                                        </div>
+                                                    }
+                                                    else
+                                                    {
+                                                        <div class="text-muted small fst-italic">此工單未附帶照片</div>
+                                                    }
+                                                </div>
+
+                                                @if (enableBatch)
+                                                {
+                                                    <div class="d-flex justify-content-end gap-2 mt-3 pt-2 border-top">
+                                                        @if (batchMode == "Review")
+                                                        {
+                                                            <button class="btn btn-sm btn-success fw-bold" @onclick='() => ExecuteSingleQuickApproveAsync(wo.Id, "Review")' disabled="@isProcessingBatch">
+                                                                <i class="bi bi-check-circle me-1"></i>單筆審核通過並通知
+                                                            </button>
+                                                        }
+                                                        else if (batchMode == "Bill")
+                                                        {
+                                                            <button class="btn btn-sm btn-success fw-bold" @onclick='() => ExecuteSingleQuickApproveAsync(wo.Id, "Bill")' disabled="@isProcessingBatch">
+                                                                <i class="bi bi-cash-coin me-1"></i>單筆核銷結案並通知
+                                                            </button>
+                                                        }
+                                                        <button class="btn btn-sm btn-outline-danger" @onclick="() => OpenBatchRejectModal(new List<int> { wo.Id })" disabled="@isProcessingBatch">
+                                                            <i class="bi bi-arrow-return-left me-1"></i>退回
+                                                        </button>
+                                                    </div>
+                                                }
+                                            </div>
+                                        </div>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        @* 手機版卡片視圖 *@
+        <div class="d-md-none p-2">
+            @foreach (var wo in orders)
+            {
+                var isSelected = selectedOrderIds.Contains(wo.Id);
+                <div class="card mb-3 task-card-mobile @(wo.Status switch { "待指派" => "border-assignment", "處理中" => "border-progress", "待主管審核" => "border-warning", "已退回" => "border-danger", "待管理者核銷" => "border-success", _ => "border-secondary" })">
+                    <div class="card-body p-3">
+                        <div class="d-flex justify-content-between align-items-start mb-2">
+                            <div class="d-flex align-items-center gap-2" style="max-width: 75%;">
+                                @if (enableBatch)
+                                {
+                                    <input type="checkbox" class="form-check-input batch-checkbox mt-0"
+                                           checked="@isSelected"
+                                           @onchange="(e) => ToggleOrderSelection(wo.Id, (bool)(e.Value ?? false))" />
+                                }
+                                <h5 class="card-title mb-0 fw-bold text-primary card-title-lg text-truncate">@wo.Title</h5>
+                            </div>
+                            <span class="badge bg-light text-dark border">@wo.Status</span>
+                        </div>
+                        <div class="mb-2 text-muted small"><i class="bi bi-building me-1"></i> @wo.CustomerName</div>
+                        <div class="d-flex justify-content-between align-items-center mb-3 text-secondary small">
+                            <span>@RenderStatusBadges(wo)</span>
+                            <span>@wo.CreatedAt.ToString("MM/dd HH:mm")</span>
+                        </div>
+                        <div class="d-flex gap-2">
+                            <a href="/workorders/details/@wo.Id" class="btn btn-primary w-100">詳情</a>
+                            @if (canPerformActions)
+                            {
+                                <a href="/workorders/edit/@wo.Id" class="btn btn-secondary w-25"><i class="bi bi-pencil"></i></a>
+                            }
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    };
+}
+
+@code {
     private List<WorkOrder> allOrders = new();
     private List<WorkOrder> filteredOrders = new();
     private List<AppUser> engineers = new();
@@ -457,9 +833,18 @@ else
     private string loadingStatus = "正在讀取工單資料...";
 
     private Dictionary<string, bool> sectionStates = new()
-    { { "Rejected", true }, { "ToAssign", true }, { "InProgress", true }, { "ToBill", true } };
+    {
+        { "Rejected", true },
+        { "ToAssign", true },
+        { "ToReview", true },
+        { "InProgress", true },
+        { "ToBill", true }
+    };
 
-    private void ToggleSection(string key) { if (sectionStates.ContainsKey(key)) sectionStates[key] = !sectionStates[key]; }
+    private void ToggleSection(string key)
+    {
+        if (sectionStates.ContainsKey(key)) sectionStates[key] = !sectionStates[key];
+    }
 
     private string sortColumn = "Date";
     private bool sortAscending = false;
@@ -476,7 +861,48 @@ else
     private AssignmentModel assignModel = new();
     private string? modalError;
 
-    // ✨ 這裡維持在初始化時載入資料，但因為關閉了 Prerendering，它只會執行一次！
+    // ✨ 批次勾選與行內快速審閱狀態
+    private HashSet<int> selectedOrderIds = new();
+    private Dictionary<int, QuickInspectDto> expandedInspectIds = new();
+    private bool isLoadingInspect = false;
+    private bool isProcessingBatch = false;
+    private string? batchResultMessage;
+
+    // ✨ 批次退回 Modal 狀態
+    private bool showBatchRejectModal = false;
+    private List<int> pendingBatchIds = new();
+    private string batchRejectReason = "";
+    private string? batchModalError;
+
+    // ✨ 燈箱狀態
+    private string? lightboxPhotoUrl;
+    private string? lightboxPhotoNote;
+
+    public class QuickInspectDto
+    {
+        public int WorkOrderId { get; set; }
+        public string? Description { get; set; }
+        public string? EngineerNotes { get; set; }
+        public DateTime? CompletedAt { get; set; }
+        public int LogCount { get; set; }
+        public decimal TotalManHours { get; set; }
+        public List<QuickLogItem> RecentLogs { get; set; } = new();
+        public List<QuickPhotoItem> Photos { get; set; } = new();
+    }
+
+    public class QuickLogItem
+    {
+        public string DateStr { get; set; } = "";
+        public string HoursStr { get; set; } = "";
+        public string Summary { get; set; } = "";
+    }
+
+    public class QuickPhotoItem
+    {
+        public string FilePath { get; set; } = "";
+        public string Note { get; set; } = "";
+    }
+
     protected override async Task OnInitializedAsync()
     {
         await LoadDataAsync();
@@ -485,7 +911,6 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // 看板 JS 初始化 (這是在背景偷偷做的，不影響畫面秒開)
         if (currentView == "Kanban" && !isLoading && !isKanbanInitialized && canPerformActions)
         {
             try
@@ -557,29 +982,556 @@ else
                 .ToListAsync();
 
             allOrders = queryData.Select(q => new WorkOrder
+            {
+                Id = q.Id,
+                Title = q.Title,
+                CustomerName = q.CustomerName,
+                WorkOrderType = q.WorkOrderType,
+                Source = q.Source,
+                Address = q.Address,
+                Status = q.Status,
+                CreatedAt = q.CreatedAt,
+                CompletedAt = q.CompletedAt,
+                UpdatedAt = q.UpdatedAt,
+                LineRequesterDisplayName = q.LineRequesterDisplayName,
+                Requester = string.IsNullOrEmpty(q.RequesterFullName) ? null : new AppUser { FullName = q.RequesterFullName },
+                Assignments = q.Assignments.Select(a => new WorkOrderAssignee
                 {
-                    Id = q.Id,
-                    Title = q.Title,
-                    CustomerName = q.CustomerName,
-                    WorkOrderType = q.WorkOrderType,
-                    Source = q.Source,
-                    Address = q.Address,
-                    Status = q.Status,
-                    CreatedAt = q.CreatedAt,
-                    CompletedAt = q.CompletedAt,
-                    UpdatedAt = q.UpdatedAt,
-                    LineRequesterDisplayName = q.LineRequesterDisplayName,
-                    Requester = string.IsNullOrEmpty(q.RequesterFullName) ? null : new AppUser { FullName = q.RequesterFullName },
-                    Assignments = q.Assignments.Select(a => new WorkOrderAssignee
-                    {
-                        IsPrimary = a.IsPrimary,
-                        UserId = a.UserId,
-                        User = string.IsNullOrEmpty(a.UserFullName) ? null : new AppUser { FullName = a.UserFullName }
-                    }).ToList()
-                }).ToList();
+                    IsPrimary = a.IsPrimary,
+                    UserId = a.UserId,
+                    User = string.IsNullOrEmpty(a.UserFullName) ? null : new AppUser { FullName = a.UserFullName }
+                }).ToList()
+            }).ToList();
+
+            var validIds = allOrders.Select(o => o.Id).ToHashSet();
+            selectedOrderIds.RemoveWhere(id => !validIds.Contains(id));
 
             ApplyFiltersAndSort();
         }
+    }
+
+    // ====================================================================
+    // ✨ 行內展開審閱 (極速投影查詢 Projection) 與 批次審核/核銷/退回 + LINE 通知
+    // ====================================================================
+
+    private void ToggleOrderSelection(int orderId, bool isChecked)
+    {
+        if (isChecked) selectedOrderIds.Add(orderId);
+        else selectedOrderIds.Remove(orderId);
+    }
+
+    private void ToggleSelectAllInGroup(List<int> groupOrderIds, bool selectAll)
+    {
+        foreach (var id in groupOrderIds)
+        {
+            if (selectAll) selectedOrderIds.Add(id);
+            else selectedOrderIds.Remove(id);
+        }
+    }
+
+    private async Task ToggleSingleInspectAsync(int orderId)
+    {
+        if (expandedInspectIds.ContainsKey(orderId))
+        {
+            expandedInspectIds.Remove(orderId);
+            return;
+        }
+
+        await LoadInspectDetailsAsync(new List<int> { orderId });
+    }
+
+    private async Task ToggleInspectAllInGroupAsync(List<int> groupOrderIds)
+    {
+        bool allExpanded = groupOrderIds.All(id => expandedInspectIds.ContainsKey(id));
+        if (allExpanded)
+        {
+            foreach (var id in groupOrderIds) expandedInspectIds.Remove(id);
+            return;
+        }
+
+        var missingIds = groupOrderIds.Where(id => !expandedInspectIds.ContainsKey(id)).ToList();
+        await LoadInspectDetailsAsync(missingIds);
+    }
+
+    private async Task LoadInspectDetailsAsync(List<int> targetIds)
+    {
+        if (!targetIds.Any()) return;
+        isLoadingInspect = true;
+        StateHasChanged();
+
+        try
+        {
+            await using var dbContext = await DbContextFactory.CreateDbContextAsync();
+
+            // ✨ 效能關鍵：使用純 Select 投影，只撈取必要欄位，單次查詢瞬間完成
+            var rawDetails = await dbContext.WorkOrders
+                .AsNoTracking()
+                .Where(w => targetIds.Contains(w.Id))
+                .Select(w => new
+                {
+                    w.Id,
+                    w.Description,
+                    w.EngineerNotes,
+                    w.CompletedAt,
+                    Photos = w.Photos.Select(p => new
+                    {
+                        p.FilePath,
+                        p.Category,
+                        p.CustomNote
+                    }).ToList(),
+                    WorkLogs = w.WorkLogs.Select(l => new
+                    {
+                        l.LogDate,
+                        l.TimeSpent,
+                        l.Content,
+                        l.CustomParticipantCount,
+                        ParticipantUserIds = l.Participants.Select(p => p.UserId).ToList(),
+                        Photos = l.Photos.Select(lp => new
+                        {
+                            lp.FilePath,
+                            lp.FileName
+                        }).ToList()
+                    }).ToList()
+                })
+                .ToListAsync();
+
+            foreach (var w in rawDetails)
+            {
+                var dto = new QuickInspectDto
+                {
+                    WorkOrderId = w.Id,
+                    Description = w.Description,
+                    EngineerNotes = w.EngineerNotes,
+                    CompletedAt = w.CompletedAt,
+                    LogCount = w.WorkLogs.Count
+                };
+
+                if (w.WorkLogs.Any())
+                {
+                    decimal hours = 0m;
+                    foreach (var grp in w.WorkLogs.GroupBy(l => l.LogDate.Date))
+                    {
+                        var distinctUsers = grp.SelectMany(l => l.ParticipantUserIds)
+                                               .Where(uid => !string.IsNullOrEmpty(uid))
+                                               .Distinct()
+                                               .Count();
+                        int outerCount = grp.Sum(l => l.CustomParticipantCount);
+                        decimal maxTime = grp.Max(l => l.TimeSpent);
+                        hours += maxTime * (Math.Max(1, distinctUsers) + outerCount);
+                    }
+                    dto.TotalManHours = hours;
+
+                    dto.RecentLogs = w.WorkLogs
+                        .OrderByDescending(l => l.LogDate)
+                        .Take(3)
+                        .Select(l => new QuickLogItem
+                        {
+                            DateStr = l.LogDate.ToString("MM/dd"),
+                            HoursStr = $"{l.TimeSpent:0.#}h",
+                            Summary = !string.IsNullOrEmpty(l.Content) && l.Content.Length > 70
+                                      ? l.Content.Substring(0, 70) + "..."
+                                      : (l.Content ?? "")
+                        }).ToList();
+                }
+
+                dto.Photos.AddRange(w.Photos.Select(p => new QuickPhotoItem
+                {
+                    FilePath = p.FilePath,
+                    Note = string.IsNullOrWhiteSpace(p.CustomNote) ? p.Category : $"{p.Category} - {p.CustomNote}"
+                }));
+
+                foreach (var log in w.WorkLogs)
+                {
+                    dto.Photos.AddRange(log.Photos.Select(lp => new QuickPhotoItem
+                    {
+                        FilePath = lp.FilePath,
+                        Note = $"日誌照片 ({log.LogDate:MM/dd}) - {lp.FileName}"
+                    }));
+                }
+
+                expandedInspectIds[w.Id] = dto;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "載入快速預覽資料失敗");
+        }
+        finally
+        {
+            isLoadingInspect = false;
+            StateHasChanged();
+        }
+    }
+
+    private void OpenLightbox(string url, string note)
+    {
+        lightboxPhotoUrl = url;
+        lightboxPhotoNote = note;
+    }
+
+    private async Task ExecuteSingleQuickApproveAsync(int orderId, string mode)
+    {
+        await ProcessBatchApproveCoreAsync(new List<int> { orderId }, mode);
+    }
+
+    private async Task ExecuteBatchApproveAsync(List<int> groupOrderIds, string mode)
+    {
+        var targetIds = groupOrderIds.Where(id => selectedOrderIds.Contains(id)).ToList();
+        if (!targetIds.Any()) return;
+
+        string actionName = mode == "Review" ? "審核通過（轉為待管理者核銷）" : "核銷結案（轉為已完成）";
+        bool confirmed = await JSRuntime.InvokeAsync<bool>("confirm", $"確定要將勾選的 {targetIds.Count} 筆工單批次「{actionName}」並發送 LINE 通知嗎？");
+        if (!confirmed) return;
+
+        await ProcessBatchApproveCoreAsync(targetIds, mode);
+    }
+
+    private async Task ProcessBatchApproveCoreAsync(List<int> targetIds, string mode)
+    {
+        isProcessingBatch = true;
+        batchResultMessage = null;
+        StateHasChanged();
+
+        try
+        {
+            using var scope = ScopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+            var lineNotifyService = scope.ServiceProvider.GetRequiredService<LineNotifyService>();
+            var notifier = scope.ServiceProvider.GetService<DashboardNotifierService>();
+
+            var authState = await _authenticationStateProvider.GetAuthenticationStateAsync();
+            var currentUser = await userManager.GetUserAsync(authState.User);
+            var operatorName = currentUser?.FullName ?? "主管/管理者";
+
+            var ordersToUpdate = await context.WorkOrders
+                .Include(w => w.Assignments)
+                    .ThenInclude(a => a.User)
+                .Include(w => w.Requester)
+                .Include(w => w.Logs)
+                .Where(w => targetIds.Contains(w.Id))
+                .ToListAsync();
+
+            string newStatus = mode == "Review" ? "待管理者核銷" : "已完成";
+            string actionLogText = mode == "Review" ? "主管批次審核通過" : "管理者批次核銷結案";
+
+            foreach (var order in ordersToUpdate)
+            {
+                order.Status = newStatus;
+                order.UpdatedAt = DateTime.Now;
+                if (newStatus == "已完成" && !order.CompletedAt.HasValue)
+                {
+                    order.CompletedAt = DateTime.Now;
+                }
+
+                order.Logs.Add(new WorkOrderLog
+                {
+                    WorkOrderId = order.Id,
+                    OperatorId = currentUser?.Id,
+                    Action = actionLogText,
+                    Comment = $"由 {operatorName} 執行批次作業，狀態變更為：{newStatus}",
+                    Timestamp = DateTime.Now
+                });
+
+                selectedOrderIds.Remove(order.Id);
+                expandedInspectIds.Remove(order.Id);
+            }
+
+            await context.SaveChangesAsync();
+            notifier?.NotifyUpdate();
+
+            // ✨ 發送批次審核 / 核銷 LINE 通知
+            await SendBatchApproveLineNotificationsAsync(ordersToUpdate, mode, operatorName, userManager, lineNotifyService);
+
+            batchResultMessage = $"已成功處理 {ordersToUpdate.Count} 筆工單並發送 LINE 通知！";
+            await LoadDataAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "批次審核/核銷失敗");
+            await JSRuntime.InvokeVoidAsync("alert", $"批次處理發生錯誤：{ex.Message}");
+        }
+        finally
+        {
+            isProcessingBatch = false;
+            StateHasChanged();
+        }
+    }
+
+    // ✨ 智慧分組彙整發送 LINE 通知（避免批次操作時瞬間洗版）
+    private async Task SendBatchApproveLineNotificationsAsync(
+        List<WorkOrder> updatedOrders,
+        string mode,
+        string operatorName,
+        UserManager<AppUser> userManager,
+        LineNotifyService lineNotifyService)
+    {
+        try
+        {
+            if (!updatedOrders.Any()) return;
+
+            var baseUrl = Configuration["ApplicationSettings:BaseUrl"];
+            var dashboardUrl = $"{baseUrl}/manager/dashboard?openExternalBrowser=1";
+            var notificationTasks = new List<Task>();
+
+            // 1. 如果是「主管審核通過 (Review)」，發送彙整通知給所有「管理者 (Managers)」，提醒前往核銷
+            if (mode == "Review")
+            {
+                var managers = await userManager.Users
+                    .AsNoTracking()
+                    .Where(u => u.IsManager && !string.IsNullOrEmpty(u.LineUserId))
+                    .ToListAsync();
+
+                if (managers.Any())
+                {
+                    var orderLines = updatedOrders
+                        .Take(10)
+                        .Select(o => $"• #{o.Id:D6} {o.CustomerName} - {o.Title}")
+                        .ToList();
+
+                    if (updatedOrders.Count > 10)
+                    {
+                        orderLines.Add($"...及其他 {updatedOrders.Count - 10} 筆工單");
+                    }
+
+                    var managerMsg = $"✅【主管審核通過通知】\n" +
+                                     $"{operatorName} 已審核通過 {updatedOrders.Count} 筆工單，目前已進入「待管理者核銷」階段：\n\n" +
+                                     $"{string.Join("\n", orderLines)}\n\n" +
+                                     $"👉 前往工單總覽核銷：\n{dashboardUrl}";
+
+                    foreach (var mgr in managers)
+                    {
+                        notificationTasks.Add(SafeSendLineAsync(lineNotifyService, mgr.LineUserId!, managerMsg));
+                    }
+                }
+            }
+
+            // 2. 針對「負責工程師」發送通知（每位工程師彙整成一則訊息，告知其負責的案件已審核通過或已核銷結案）
+            var engineerOrdersMap = new Dictionary<string, (AppUser User, List<WorkOrder> Orders)>();
+
+            foreach (var order in updatedOrders)
+            {
+                if (order.Assignments == null) continue;
+                foreach (var assign in order.Assignments)
+                {
+                    if (assign.User != null && !string.IsNullOrEmpty(assign.User.LineUserId))
+                    {
+                        if (!engineerOrdersMap.ContainsKey(assign.User.Id))
+                        {
+                            engineerOrdersMap[assign.User.Id] = (assign.User, new List<WorkOrder>());
+                        }
+                        if (!engineerOrdersMap[assign.User.Id].Orders.Any(o => o.Id == order.Id))
+                        {
+                            engineerOrdersMap[assign.User.Id].Orders.Add(order);
+                        }
+                    }
+                }
+            }
+
+            foreach (var kvp in engineerOrdersMap)
+            {
+                var eng = kvp.Value.User;
+                var engOrders = kvp.Value.Orders;
+
+                var lines = engOrders
+                    .Take(10)
+                    .Select(o => $"• #{o.Id:D6} {o.CustomerName} - {o.Title}")
+                    .ToList();
+
+                if (engOrders.Count > 10)
+                {
+                    lines.Add($"...及其他 {engOrders.Count - 10} 筆工單");
+                }
+
+                string titleTag = mode == "Review" ? "🎉【工單審核通過通知】" : "🏆【工單核銷結案通知】";
+                string statusDesc = mode == "Review"
+                    ? $"由 {operatorName} 審核通過，已移交管理者核銷："
+                    : $"由 {operatorName} 完成核銷並正式結案，辛苦了！";
+
+                var engMsg = $"{titleTag}\n" +
+                             $"您負責的 {engOrders.Count} 筆工單{statusDesc}\n\n" +
+                             $"{string.Join("\n", lines)}";
+
+                if (engOrders.Count == 1)
+                {
+                    engMsg += $"\n\n👉 查看詳情：\n{baseUrl}/workorders/details/{engOrders[0].Id}?openExternalBrowser=1";
+                }
+
+                notificationTasks.Add(SafeSendLineAsync(lineNotifyService, eng.LineUserId!, engMsg));
+            }
+
+            // 3. 如果是「核銷結案 (Bill)」，同步通知有綁定 LINE 的內部申請人 (Requester)
+            if (mode == "Bill")
+            {
+                var requesterOrdersMap = updatedOrders
+                    .Where(o => o.Requester != null && !string.IsNullOrEmpty(o.Requester.LineUserId))
+                    .GroupBy(o => o.Requester!.Id);
+
+                foreach (var reqGroup in requesterOrdersMap)
+                {
+                    // 若申請人已經在上面的工程師名單中收到通知，就不重複發送
+                    if (engineerOrdersMap.ContainsKey(reqGroup.Key)) continue;
+
+                    var requester = reqGroup.First().Requester!;
+                    var reqOrders = reqGroup.ToList();
+
+                    var lines = reqOrders
+                        .Take(10)
+                        .Select(o => $"• #{o.Id:D6} {o.CustomerName} - {o.Title}")
+                        .ToList();
+
+                    var reqMsg = $"📋【申請案件結案通知】\n" +
+                                 $"您申請的 {reqOrders.Count} 筆工單已由 {operatorName} 完成核銷結案：\n\n" +
+                                 $"{string.Join("\n", lines)}";
+
+                    notificationTasks.Add(SafeSendLineAsync(lineNotifyService, requester.LineUserId!, reqMsg));
+                }
+            }
+
+            await Task.WhenAll(notificationTasks);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "發送批次審核/核銷 LINE 通知時發生錯誤");
+        }
+    }
+
+    private async Task SafeSendLineAsync(LineNotifyService service, string lineUserId, string message)
+    {
+        try
+        {
+            await service.SendPushMessageAsync(lineUserId, message);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, $"發送 LINE 通知給 {lineUserId} 失敗");
+        }
+    }
+
+    private void OpenBatchRejectModal(List<int> groupOrderIds)
+    {
+        pendingBatchIds = groupOrderIds.Count == 1 && !selectedOrderIds.Contains(groupOrderIds[0])
+            ? groupOrderIds
+            : groupOrderIds.Where(id => selectedOrderIds.Contains(id)).ToList();
+
+        if (!pendingBatchIds.Any()) return;
+
+        batchRejectReason = "";
+        batchModalError = null;
+        showBatchRejectModal = true;
+    }
+
+    private async Task ConfirmBatchRejectAsync()
+    {
+        if (string.IsNullOrWhiteSpace(batchRejectReason))
+        {
+            batchModalError = "請輸入退回原因，以便工程師了解需補件或修正之處。";
+            return;
+        }
+
+        isProcessingBatch = true;
+        batchModalError = null;
+        StateHasChanged();
+
+        try
+        {
+            using var scope = ScopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+            var lineNotifyService = scope.ServiceProvider.GetRequiredService<LineNotifyService>();
+            var notifier = scope.ServiceProvider.GetService<DashboardNotifierService>();
+
+            var authState = await _authenticationStateProvider.GetAuthenticationStateAsync();
+            var currentUser = await userManager.GetUserAsync(authState.User);
+            var operatorName = currentUser?.FullName ?? "主管/管理者";
+
+            var ordersToReject = await context.WorkOrders
+                .Include(w => w.Assignments)
+                    .ThenInclude(a => a.User)
+                .Include(w => w.Requester)
+                .Include(w => w.Logs)
+                .Where(w => pendingBatchIds.Contains(w.Id))
+                .ToListAsync();
+
+            var baseUrl = Configuration["ApplicationSettings:BaseUrl"];
+            var notificationTasks = new List<Task>();
+
+            foreach (var order in ordersToReject)
+            {
+                order.Status = "已退回";
+                order.UpdatedAt = DateTime.Now;
+
+                order.Logs.Add(new WorkOrderLog
+                {
+                    WorkOrderId = order.Id,
+                    OperatorId = currentUser?.Id,
+                    Action = "退回工單",
+                    Comment = $"由 {operatorName} 退回，原因：{batchRejectReason.Trim()}",
+                    Timestamp = DateTime.Now
+                });
+
+                selectedOrderIds.Remove(order.Id);
+                expandedInspectIds.Remove(order.Id);
+
+                var workOrderUrl = $"{baseUrl}/workorders/details/{order.Id}?openExternalBrowser=1";
+                var msg = $"⚠️【工單退回通知】\n" +
+                          $"案件：#{order.Id:D6} {order.Title}\n" +
+                          $"客戶：{order.CustomerName}\n" +
+                          $"退回人：{operatorName}\n" +
+                          $"退回原因：{batchRejectReason.Trim()}\n\n" +
+                          $"👉 請點擊下方連結進行補件或修正：\n{workOrderUrl}";
+
+                var notifiedLineIds = new HashSet<string>();
+
+                // 通知所有負責工程師
+                if (order.Assignments != null)
+                {
+                    foreach (var assign in order.Assignments)
+                    {
+                        if (assign.User != null && !string.IsNullOrEmpty(assign.User.LineUserId))
+                        {
+                            if (notifiedLineIds.Add(assign.User.LineUserId))
+                            {
+                                notificationTasks.Add(SafeSendLineAsync(lineNotifyService, assign.User.LineUserId, msg));
+                            }
+                        }
+                    }
+                }
+
+                // 若申請人有綁定 LINE 且非上述已通知的工程師，也一併通知
+                if (order.Requester != null && !string.IsNullOrEmpty(order.Requester.LineUserId))
+                {
+                    if (notifiedLineIds.Add(order.Requester.LineUserId))
+                    {
+                        notificationTasks.Add(SafeSendLineAsync(lineNotifyService, order.Requester.LineUserId, msg));
+                    }
+                }
+            }
+
+            await context.SaveChangesAsync();
+            notifier?.NotifyUpdate();
+            await Task.WhenAll(notificationTasks);
+
+            showBatchRejectModal = false;
+            batchResultMessage = $"已退回 {ordersToReject.Count} 筆工單並發送 LINE 通知！";
+            await LoadDataAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "批次退回失敗");
+            batchModalError = $"發生錯誤：{ex.Message}";
+        }
+        finally
+        {
+            isProcessingBatch = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ClearSearch()
+    {
+        searchText = "";
+        ApplyFiltersAndSort();
     }
 
     private void ApplyFiltersAndSort()
@@ -652,7 +1604,7 @@ else
         var order = allOrders.FirstOrDefault(w => w.Id == workOrderId);
         if (order == null || order.Status == targetStatus) return;
         if (targetStatus == "已退回") { await JSRuntime.InvokeVoidAsync("alert", "無法手動將案件拖入 [已退回] 欄位。"); return; }
-        if (order.Status == "待主管審核") { await JSRuntime.InvokeVoidAsync("alert", "待審核案件請進入詳情頁操作。"); return; }
+        if (order.Status == "待主管審核") { await JSRuntime.InvokeVoidAsync("alert", "待審核案件請於列表中預覽或進入詳情頁操作。"); return; }
         if (targetStatus == "處理中" && !order.Assignments.Any()) { OpenAssignModal(order); return; }
         await UpdateStatusInDb(order, targetStatus);
     }
@@ -679,12 +1631,12 @@ else
             dbOrder.UpdatedAt = DateTime.Now;
 
             context.WorkOrderLogs.Add(new WorkOrderLog
-                {
-                    WorkOrderId = dbOrder.Id,
-                    OperatorId = (await userManager.GetUserAsync((await _authenticationStateProvider.GetAuthenticationStateAsync()).User))?.Id,
-                    Action = $"看板拖曳: {order.Status} -> {newStatus}",
-                    Timestamp = DateTime.Now
-                });
+            {
+                WorkOrderId = dbOrder.Id,
+                OperatorId = (await userManager.GetUserAsync((await _authenticationStateProvider.GetAuthenticationStateAsync()).User))?.Id,
+                Action = $"看板拖曳: {order.Status} -> {newStatus}",
+                Timestamp = DateTime.Now
+            });
             await context.SaveChangesAsync();
         }
         await LoadDataAsync();
@@ -736,12 +1688,12 @@ else
             dbOrder.UpdatedAt = DateTime.Now;
 
             context.WorkOrderLogs.Add(new WorkOrderLog
-                {
-                    WorkOrderId = dbOrder.Id,
-                    OperatorId = (await userManager.GetUserAsync((await _authenticationStateProvider.GetAuthenticationStateAsync()).User))?.Id,
-                    Action = "看板指派工程師",
-                    Timestamp = DateTime.Now
-                });
+            {
+                WorkOrderId = dbOrder.Id,
+                OperatorId = (await userManager.GetUserAsync((await _authenticationStateProvider.GetAuthenticationStateAsync()).User))?.Id,
+                Action = "看板指派工程師",
+                Timestamp = DateTime.Now
+            });
 
             await context.SaveChangesAsync();
 

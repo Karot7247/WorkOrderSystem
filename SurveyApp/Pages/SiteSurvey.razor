@@ -1,5 +1,6 @@
 ﻿@page "/site-survey"
 @page "/construction-report"
+@page "/work-log-quick"
 @using System.Text.Json
 @using System.Net.Http.Json
 @using Microsoft.AspNetCore.Components.Authorization
@@ -15,6 +16,47 @@
 @implements IDisposable
 
 <style>
+    /* --- 模式切換膠囊按鈕 --- */
+    .mode-switcher {
+        display: flex;
+        gap: 8px;
+        background-color: #e9ecef;
+        padding: 6px;
+        border-radius: 12px;
+        margin-bottom: 18px;
+    }
+
+    .mode-btn {
+        flex: 1;
+        border: none;
+        border-radius: 8px;
+        padding: 10px 8px;
+        font-weight: bold;
+        font-size: 0.95rem;
+        background: transparent;
+        color: #495057;
+        transition: all 0.2s;
+        text-align: center;
+    }
+
+        .mode-btn.active-survey {
+            background-color: #0d6efd;
+            color: white;
+            box-shadow: 0 2px 6px rgba(13, 110, 253, 0.35);
+        }
+
+        .mode-btn.active-construction {
+            background-color: #198754;
+            color: white;
+            box-shadow: 0 2px 6px rgba(25, 135, 84, 0.35);
+        }
+
+        .mode-btn.active-worklog {
+            background-color: #6f42c1;
+            color: white;
+            box-shadow: 0 2px 6px rgba(111, 66, 193, 0.35);
+        }
+
     /* --- 1. 相機介面 --- */
     .camera-overlay {
         position: fixed;
@@ -150,13 +192,17 @@
         position: absolute;
         top: 35px;
         left: 20px;
-        background: rgba(0, 0, 0, 0.5);
+        background: rgba(0, 0, 0, 0.65);
         color: white;
         padding: 5px 12px;
         border-radius: 20px;
         font-size: 13px;
         border: 1px solid rgba(255,255,255,0.2);
         z-index: 2002;
+        max-width: 60vw;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     .preview-thumbnail {
@@ -302,16 +348,65 @@
         align-items: center;
         cursor: pointer;
     }
+
+    .worklog-panel {
+        background-color: #f8f5ff;
+        border: 1px solid #d8c8ff;
+        border-radius: 10px;
+        padding: 16px;
+        margin-bottom: 20px;
+    }
 </style>
 
 <article class="pa-4" style="padding: 1.5rem;">
-    <h3 style="color: @(IsConstructionMode ? "#198754" : "#0d6efd")">
-        @(IsConstructionMode ? "🚧 施工回報" : "📸 場堪拍照")
-    </h3>
+    @* ✨ 頂部三模式快速切換器 *@
+    <div class="mode-switcher">
+        <button type="button" class="mode-btn @(CurrentMode == "survey" ? "active-survey" : "")" @onclick='() => SwitchMode("survey")'>
+            📸 場堪拍照
+        </button>
+        <button type="button" class="mode-btn @(CurrentMode == "construction" ? "active-construction" : "")" @onclick='() => SwitchMode("construction")'>
+            🚧 施工回報
+        </button>
+        <button type="button" class="mode-btn @(CurrentMode == "worklog" ? "active-worklog" : "")" @onclick='() => SwitchMode("worklog")'>
+            📓 施工日誌
+        </button>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <h3 class="mb-0" style="color: @ModeThemeColor">
+            @if (IsWorkLogMode)
+            {
+                <span>📓 施工日誌快拍模式</span>
+            }
+            else if (IsConstructionMode)
+            {
+                <span>🚧 施工回報拍照</span>
+            }
+            else
+            {
+                <span>📸 場堪拍照暫存</span>
+            }
+        </h3>
+        @if (IsWorkLogMode && selectedWorkOrderId > 0)
+        {
+            <a href="/workorders/@selectedWorkOrderId/logs" class="btn btn-sm btn-outline-secondary">
+                <i class="bi bi-journal-text me-1"></i>查看該工單日誌
+            </a>
+        }
+    </div>
+
+    @if (IsWorkLogMode)
+    {
+        <p class="text-muted small mb-3">
+            適合多天期大型案場：施工時隨手拍照（自動離線保存與鎖定時間地點），下班前填寫下方日誌內容與出勤人員即可直接建立今日工作日誌。
+        </p>
+    }
 
     <div style="background-color: #f8f9fa; padding: 15px; border-radius: 8px; margin-bottom: 20px; border: 1px solid #dee2e6;">
         <div style="margin-bottom: 15px; border-bottom: 1px solid #ddd; padding-bottom: 15px;">
-            <label style="display: block; font-weight: bold; margin-bottom: 5px; color: #666;">選擇案件 (僅顯示指派給您的)：</label>
+            <label style="display: block; font-weight: bold; margin-bottom: 5px; color: #666;">
+                @(IsWorkLogMode ? "選擇今日施工工單 (必填)：" : "選擇案件 (僅顯示指派給您的)：")
+            </label>
             @if (isLockedMode)
             {
                 <div class="alert alert-info d-flex justify-content-between align-items-center p-3 mb-0 border shadow-sm">
@@ -322,7 +417,7 @@
                             <i class="bi bi-building me-2 text-secondary"></i>
                             <strong>@surveyCustomerName</strong>
                         </div>
-                        <small class="text-muted mt-1 d-block">工單編號: @selectedWorkOrderId</small>
+                        <small class="text-muted mt-1 d-block">工單編號: #@selectedWorkOrderId.ToString("D6")</small>
                     </div>
                     <button class="btn btn-sm btn-outline-secondary ms-2" @onclick="UnlockMode" style="white-space: nowrap;"><i class="bi bi-pencil-square"></i> 變更</button>
                 </div>
@@ -330,51 +425,194 @@
             else
             {
                 <div style="display: flex; gap: 10px;">
-                    <button class="btn @(IsConstructionMode ? "btn-outline-success" : "btn-outline-primary")" @onclick="LoadWorkOrders" disabled="@isLoadingOrders" style="white-space: nowrap;">
+                    <button class="btn @(IsWorkLogMode ? "btn-outline-dark" : (IsConstructionMode ? "btn-outline-success" : "btn-outline-primary"))" @onclick="LoadWorkOrders" disabled="@isLoadingOrders" style="white-space: nowrap;">
                         @(isLoadingOrders ? "載入中..." : "🔄 更新")
                     </button>
                     <select class="form-select" @onchange="OnWorkOrderSelected" value="@selectedWorkOrderId">
-                        <option value="0">-- 建立現場暫存 (無工單) --</option>
+                        @if (IsWorkLogMode)
+                        {
+                            <option value="0">-- 請選擇要建立日誌的工單 --</option>
+                        }
+                        else
+                        {
+                            <option value="0">-- 建立現場暫存 (無工單) --</option>
+                        }
                         @foreach (var order in workOrders)
                         {
-                            <option value="@order.Id">@order.Title @(string.IsNullOrEmpty(order.CustomerName) ? "" : $"【{order.CustomerName}】")</option>
+                            <option value="@order.Id">#@order.Id.ToString("D6") - @order.Title @(string.IsNullOrEmpty(order.CustomerName) ? "" : $"【{order.CustomerName}】")</option>
                         }
                     </select>
                 </div>
                 @if (selectedWorkOrderId == 0)
                 {
-                    <div class="text-success mt-2 small"><i class="bi bi-info-circle"></i> 目前模式：建立新暫存紀錄 (供日後匯入)</div>
+                    if (IsWorkLogMode)
+                    {
+                        <div class="text-danger mt-2 small fw-bold"><i class="bi bi-exclamation-circle"></i> 提醒：您可以先拍照暫存，但提交日誌前必須選擇一張工單。</div>
+                    }
+                    else
+                    {
+                        <div class="text-success mt-2 small"><i class="bi bi-info-circle"></i> 目前模式：建立新暫存紀錄 (供日後匯入)</div>
+                    }
                 }
             }
             @if (!string.IsNullOrEmpty(apiErrorMessage))
             {
-                <small class="text-danger">@apiErrorMessage</small>
+                <small class="text-danger d-block mt-1">@apiErrorMessage</small>
             }
         </div>
 
-        <div style="margin-bottom: 10px;">
-            <label style="display: block; font-weight: bold; margin-bottom: 5px;">標題 / 名稱：</label>
-            <input type="text" @bind="surveyTitle" @bind:after="SaveData"
-                   placeholder="@(selectedWorkOrderId == 0 ? "請輸入暫存標題 (必填)" : "選擇工單後自動帶入")"
-                   style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px;"
-                   disabled="@(selectedWorkOrderId > 0)" />
-        </div>
+        @if (!IsWorkLogMode)
+        {
+            <div style="margin-bottom: 10px;">
+                <label style="display: block; font-weight: bold; margin-bottom: 5px;">標題 / 名稱：</label>
+                <input type="text" @bind="surveyTitle" @bind:after="SaveData"
+                       placeholder="@(selectedWorkOrderId == 0 ? "請輸入暫存標題 (必填)" : "選擇工單後自動帶入")"
+                       style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px;"
+                       disabled="@(selectedWorkOrderId > 0)" />
+            </div>
+        }
 
         <div>
-            <label style="display: block; font-weight: bold; margin-bottom: 5px;">目前位置 (浮水印用)：</label>
+            <div class="d-flex justify-content-between align-items-center mb-1">
+                <label style="font-weight: bold; margin-bottom: 0;">目前定位錨點 (新照片預設位置)：</label>
+                <div class="d-flex gap-1">
+                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" @onclick="() => UpdateLocationIfMovedAsync(forceUpdate: true)" title="強制重新抓取目前 GPS 地址">
+                        <i class="bi bi-geo-alt-fill"></i> 重新定位
+                    </button>
+                    @if (photos.Any() && !string.IsNullOrWhiteSpace(surveyAddress))
+                    {
+                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" @onclick="ApplyCurrentAddressToAllPhotos" title="將下方所有已拍照片的地址統一改為目前欄位的值">
+                            套用至全部照片
+                        </button>
+                    }
+                </div>
+            </div>
             <div style="display: flex; gap: 10px;">
-                <input type="text" @bind="surveyAddress" @bind:after="SaveData" placeholder="點擊相機可自動取得"
+                <input type="text" @bind="surveyAddress" @bind:after="SaveData" placeholder="啟動相機時自動鎖定，移動超過 100m 自動更新"
                        style="flex-grow: 1; padding: 8px; border: 1px solid #ccc; border-radius: 4px;" />
             </div>
+            <small class="text-muted d-block mt-1">
+                <i class="bi bi-shield-lock"></i> 每張照片將於按下快門瞬間獨立鎖定當下地址與時間，跨日或異地補傳皆不會覆蓋舊照片定位。
+            </small>
         </div>
     </div>
 
     <div class="mb-4">
-        <button class="btn btn-primary w-100 py-3 fw-bold shadow-sm" @onclick="StartCameraMode" style="font-size: 1.2rem; border-radius: 10px; height: 80px;">
-            <span class="oi oi-camera-slr me-2" style="font-size: 1.5rem;"></span>
-            <div>啟動相機拍照</div>
+        <button class="btn w-100 py-3 fw-bold shadow-sm text-white" @onclick="StartCameraMode" style="background-color: @ModeThemeColor; font-size: 1.2rem; border-radius: 10px; height: 80px;">
+            <i class="bi bi-camera-fill me-2" style="font-size: 1.4rem;"></i>
+            <span>啟動相機拍照 (已拍 @photos.Count 張)</span>
         </button>
     </div>
+
+    @* ✨ [新增] 施工日誌專屬填寫面板 (對應 CreateWorkLog.razor 所有欄位) *@
+    @if (IsWorkLogMode)
+    {
+        <div class="worklog-panel shadow-sm">
+            <h5 class="fw-bold mb-3" style="color: #6f42c1;">
+                <i class="bi bi-journal-plus me-2"></i>今日施工日誌內容 (可於下班前填寫)
+            </h5>
+
+            <div class="row g-3 mb-3">
+                <div class="col-6">
+                    <label class="form-label fw-bold small text-secondary mb-1">工作日期</label>
+                    <input type="date" class="form-control" @bind="logDate" @bind:after="SaveData" />
+                </div>
+                <div class="col-6">
+                    <label class="form-label fw-bold small text-secondary mb-1">花費時間 (小時)</label>
+                    <input type="number" class="form-control" step="0.5" min="0.5" max="24" @bind="logTimeSpent" @bind:after="SaveData" />
+                </div>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label fw-bold small text-secondary mb-1">
+                    參與人員 (已勾選 @selectedParticipantIds.Count 人)
+                </label>
+                <div class="bg-white border rounded p-2" style="max-height: 160px; overflow-y: auto;">
+                    @if (!availableEngineers.Any())
+                    {
+                        <div class="text-muted small p-1">正在載入人員名單...</div>
+                    }
+                    else
+                    {
+                        <div class="row g-2">
+                            @foreach (var eng in availableEngineers)
+                            {
+                                var isChecked = selectedParticipantIds.Contains(eng.Id);
+                                <div class="col-6 col-md-4">
+                                    <div class="form-check">
+                                        <input type="checkbox" class="form-check-input" id="log-eng-@eng.Id"
+                                               checked="@isChecked"
+                                               @onchange="() => ToggleParticipant(eng.Id)" />
+                                        <label class="form-check-label small fw-bold" for="log-eng-@eng.Id">@eng.FullName</label>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <div class="row g-3 mb-3">
+                <div class="col-7">
+                    <label class="form-label fw-bold small text-secondary mb-1">外包/臨時單位名稱 (選填)</label>
+                    <input type="text" class="form-control form-control-sm" placeholder="例如：坂和包商"
+                           @bind="logCustomParticipants" @bind:after="SaveData" />
+                </div>
+                <div class="col-5">
+                    <label class="form-label fw-bold small text-secondary mb-1">外包出勤人數</label>
+                    <input type="number" class="form-control form-control-sm" min="0"
+                           @bind="logCustomParticipantCount" @bind:after="SaveData" />
+                </div>
+            </div>
+
+            <div class="mb-2">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <label class="form-label fw-bold small text-secondary mb-0">
+                        工作內容說明 <span class="text-danger">*必填</span>
+                    </label>
+                    @if (photos.Any(p => !string.IsNullOrWhiteSpace(p.Notes)))
+                    {
+                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" @onclick="AppendPhotoNotesToLogContent">
+                            <i class="bi bi-magic me-1"></i>從照片備註帶入
+                        </button>
+                    }
+                </div>
+                <textarea class="form-control" rows="5" placeholder="請輸入今日施工進度、完成項目或遭遇問題..."
+                          @bind="logContent" @bind:after="SaveData"></textarea>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center pt-2 border-top mt-3">
+                <div class="form-check mb-0">
+                    <input class="form-check-input" type="checkbox" @bind="addWatermarkEnabled" id="watermarkCheckLog">
+                    <label class="form-check-label small" for="watermarkCheckLog">照片壓印浮水印</label>
+                </div>
+                <span class="badge bg-secondary">
+                    總計投入：@(((selectedParticipantIds.Count + Math.Max(0, logCustomParticipantCount)) * logTimeSpent).ToString("0.##")) 人時
+                </span>
+            </div>
+
+            <button class="btn btn-lg w-100 text-white fw-bold mt-3 shadow-sm"
+                    style="background-color: #6f42c1;"
+                    @onclick="HandleSubmit"
+                    disabled="@isUploading">
+                @if (isUploading)
+                {
+                    <span class="spinner-border spinner-border-sm me-2"></span>
+                    <span>@uploadStatusMessage</span>
+                }
+                else
+                {
+                    <i class="bi bi-cloud-arrow-up-fill me-2"></i>
+                    <span>提交今日施工日誌 (含 @photos.Count 張照片)</span>
+                }
+            </button>
+
+            @if (!string.IsNullOrEmpty(uploadMessage))
+            {
+                <div class="mt-2 fw-bold @(uploadMessage.StartsWith("❌") ? "text-danger" : "text-success")">@uploadMessage</div>
+            }
+        </div>
+    }
 
     @if (isCameraActive)
     {
@@ -384,7 +622,18 @@
 
             <div class="camera-controls">
                 <div class="location-badge">
-                    @(currentLocation == null ? "📍 定位中..." : "✅ 已定位")
+                    @if (isResolvingLocation)
+                    {
+                        <span>📍 定位解析中...</span>
+                    }
+                    else if (!string.IsNullOrWhiteSpace(surveyAddress))
+                    {
+                        <span>🔒 @surveyAddress</span>
+                    }
+                    else
+                    {
+                        <span>📍 尚未鎖定地址</span>
+                    }
                 </div>
 
                 <button class="torch-btn @(isTorchOn ? "active" : "")" @onclick="ToggleTorch">
@@ -416,39 +665,55 @@
 
     <hr class="my-4" />
 
-    @if (photos.Any())
+    @if (!IsWorkLogMode && photos.Any())
     {
         <div class="mb-4 p-3" style="background-color: #e8f5e9; border: 1px solid #c8e6c9; border-radius: 8px;">
             <h4>準備完成？</h4>
             <p>已拍攝 <strong>@photos.Count</strong> 張照片</p>
             <div class="form-check mb-2">
                 <input class="form-check-input" type="checkbox" @bind="addWatermarkEnabled" id="watermarkCheck">
-                <label class="form-check-label" for="watermarkCheck">加入浮水印</label>
+                <label class="form-check-label" for="watermarkCheck">加入浮水印 (自動依各別照片的拍攝時間與鎖定地點壓印)</label>
             </div>
             <button class="btn @(selectedWorkOrderId == 0 ? "btn-success" : "btn-primary") btn-lg w-100" @onclick="HandleSubmit" disabled="@isUploading">
-                @(isUploading ? uploadStatusMessage : (selectedWorkOrderId == 0 ? "儲存暫存" : "上傳"))
+                @(isUploading? uploadStatusMessage : (selectedWorkOrderId == 0 ? "儲存暫存" : "上傳"))
             </button>
             @if (!string.IsNullOrEmpty(uploadMessage))
             {
-                <div class="mt-2 text-success fw-bold">@uploadMessage</div>
+                <div class="mt-2 fw-bold @(uploadMessage.StartsWith("❌") ? "text-danger" : "text-success")">@uploadMessage</div>
             }
         </div>
     }
 
     <h3>拍攝清單 (@photos.Count 張)</h3>
-    <ul style="list-style-type: none; padding: 0;">
-        @foreach (var photo in photos)
-        {
-            <li style="display: flex; align-items: start; margin-bottom: 1rem; border-bottom: 1px solid #eee; padding-bottom: 1rem;">
-                <img src="@photo.ImageDataUrl" @onclick="() => OpenPreview(photo.ImageDataUrl)"
-                     style="width:150px; height:auto; margin-right: 15px; border: 1px solid #eee; cursor: pointer;" />
-                <div style="flex-grow: 1; margin-right: 10px;">
-                    <textarea @bind="photo.Notes" @bind:after="SaveData" style="width: 100%; min-height: 80px;" rows="3" placeholder="備註..."></textarea>
-                </div>
-                <button class="btn-delete" @onclick="() => DeletePhoto(photo)" style="background-color: #ff4d4d; color: white; border: none; padding: 5px 10px;">刪除</button>
-            </li>
-        }
-    </ul>
+    @if (!photos.Any())
+    {
+        <div class="text-muted small p-3 bg-light rounded border text-center">
+            目前尚無拍攝照片。點擊上方「啟動相機拍照」即可開始記錄。
+        </div>
+    }
+    else
+    {
+        <ul style="list-style-type: none; padding: 0;">
+            @foreach (var photo in photos)
+            {
+                <li style="display: flex; align-items: start; margin-bottom: 1rem; border-bottom: 1px solid #eee; padding-bottom: 1rem;" @key="photo.PhotoId">
+                    <img src="@photo.ImageDataUrl" @onclick="() => OpenPreview(photo.ImageDataUrl)"
+                         style="width:130px; height:auto; margin-right: 15px; border: 1px solid #eee; border-radius: 6px; cursor: pointer; flex-shrink: 0;" />
+                    <div style="flex-grow: 1; margin-right: 10px;">
+                        <div class="d-flex align-items-center text-muted small mb-1">
+                            <i class="bi bi-clock me-1"></i> 拍攝時間：@(string.IsNullOrEmpty(photo.CapturedTime) ? "未記錄" : photo.CapturedTime)
+                        </div>
+                        <div class="input-group input-group-sm mb-2">
+                            <span class="input-group-text bg-light text-secondary"><i class="bi bi-geo-alt-fill text-danger"></i></span>
+                            <input type="text" class="form-control" @bind="photo.CapturedAddress" @bind:after="SaveData" placeholder="此照片專屬浮水印地址..." />
+                        </div>
+                        <textarea class="form-control form-control-sm" @bind="photo.Notes" @bind:after="SaveData" style="width: 100%; min-height: 60px;" rows="2" placeholder="輸入照片備註..."></textarea>
+                    </div>
+                    <button class="btn-delete" @onclick="() => DeletePhoto(photo)" style="background-color: #ff4d4d; color: white; border: none; border-radius: 4px; padding: 5px 10px; flex-shrink: 0;">刪除</button>
+                </li>
+            }
+        </ul>
+    }
 
     @if (!string.IsNullOrEmpty(previewImageUrl))
     {
@@ -461,16 +726,73 @@
 
 @code {
     private const string ApiBaseUrl = "";
-    private bool IsConstructionMode => NavManager.Uri.Contains("construction-report");
+    private const double DistanceThresholdMeters = 100.0;
+
+    private string CurrentMode =>
+        NavManager.Uri.Contains("work-log-quick", StringComparison.OrdinalIgnoreCase) ? "worklog" :
+        NavManager.Uri.Contains("construction-report", StringComparison.OrdinalIgnoreCase) ? "construction" : "survey";
+
+    private bool IsConstructionMode => CurrentMode == "construction";
+    private bool IsWorkLogMode => CurrentMode == "worklog";
+
+    private string ModeThemeColor => CurrentMode switch
+    {
+        "worklog" => "#6f42c1",
+        "construction" => "#198754",
+        _ => "#0d6efd"
+    };
+
     private bool isCameraActive = false;
     private bool isLockedMode = false;
+    private bool isResolvingLocation = false;
     private string flashClass = "flash-effect";
     private string lastPhotoUrl = "";
     private bool isTorchOn = false;
 
-    public class SurveyPhoto { public string PhotoId { get; set; } = Guid.NewGuid().ToString(); public string ImageDataUrl { get; set; } public string Notes { get; set; } = string.Empty; }
-    public class SurveyWorkOrderDto { public int Id { get; set; } public string Title { get; set; } public string? Address { get; set; } public string? CustomerName { get; set; } }
-    public class SurveyDraftData { public int WorkOrderId { get; set; } public string Title { get; set; } public string Address { get; set; } public string CustomerName { get; set; } public List<SurveyPhoto> Photos { get; set; } }
+    public class SurveyPhoto
+    {
+        public string PhotoId { get; set; } = Guid.NewGuid().ToString();
+        public string ImageDataUrl { get; set; } = string.Empty;
+        public string Notes { get; set; } = string.Empty;
+        public string CapturedAddress { get; set; } = string.Empty;
+        public string CapturedTime { get; set; } = string.Empty;
+        public double? Latitude { get; set; }
+        public double? Longitude { get; set; }
+    }
+
+    public class SurveyWorkOrderDto
+    {
+        public int Id { get; set; }
+        public string Title { get; set; } = string.Empty;
+        public string? Address { get; set; }
+        public string? CustomerName { get; set; }
+    }
+
+    public class EngineerSimpleDto
+    {
+        public string Id { get; set; } = string.Empty;
+        public string FullName { get; set; } = string.Empty;
+    }
+
+    // ✨ 擴充本機暫存結構：連同日誌欄位與參與人員一起存入 IndexedDB，支援隨時關掉瀏覽器下班再打開
+    public class SurveyDraftData
+    {
+        public int WorkOrderId { get; set; }
+        public string Title { get; set; } = string.Empty;
+        public string Address { get; set; } = string.Empty;
+        public string CustomerName { get; set; } = string.Empty;
+        public double? AnchorLatitude { get; set; }
+        public double? AnchorLongitude { get; set; }
+        public List<SurveyPhoto> Photos { get; set; } = new();
+
+        // 施工日誌專屬暫存欄位
+        public DateTime? LogDate { get; set; }
+        public decimal? LogTimeSpent { get; set; }
+        public string? LogContent { get; set; }
+        public List<string>? SelectedParticipantIds { get; set; }
+        public string? LogCustomParticipants { get; set; }
+        public int? LogCustomParticipantCount { get; set; }
+    }
 
     public class CameraCapabilities
     {
@@ -483,7 +805,7 @@
     }
 
     private List<CameraDevice> availableCameras = new();
-    public class CameraDevice { public string DeviceId { get; set; } public string Label { get; set; } }
+    public class CameraDevice { public string DeviceId { get; set; } = string.Empty; public string Label { get; set; } = string.Empty; }
 
     private bool zoomSupported = false;
     private double minZoom = 1;
@@ -501,7 +823,20 @@
     private string surveyAddress = "";
     private string surveyCustomerName = "";
     private int selectedWorkOrderId = 0;
+
+    // ✨ 施工日誌表單變數
+    private DateTime logDate = DateTime.Today;
+    private decimal logTimeSpent = 8m;
+    private string logContent = "";
+    private List<EngineerSimpleDto> availableEngineers = new();
+    private HashSet<string> selectedParticipantIds = new();
+    private string logCustomParticipants = "";
+    private int logCustomParticipantCount = 0;
+    private string? currentUserId;
+
     private LocationData? currentLocation = null;
+    private LocationData? anchorLocation = null;
+
     private List<SurveyWorkOrderDto> workOrders = new();
     private bool isLoadingOrders = false;
     private string? apiErrorMessage = null;
@@ -510,7 +845,24 @@
     private string uploadStatusMessage = "處理中...";
     private bool addWatermarkEnabled = true;
 
-    protected override async Task OnInitializedAsync() { NavManager.LocationChanged += OnLocationChanged; }
+    protected override async Task OnInitializedAsync()
+    {
+        NavManager.LocationChanged += OnLocationChanged;
+
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+        currentUserId = user.FindFirst(c => c.Type == ClaimTypes.NameIdentifier)?.Value
+                        ?? user.FindFirst("sub")?.Value
+                        ?? user.FindFirst("oid")?.Value;
+
+        if (!string.IsNullOrEmpty(currentUserId))
+        {
+            selectedParticipantIds.Add(currentUserId);
+        }
+
+        await LoadEngineersAsync();
+        await LoadWorkOrders();
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -530,7 +882,8 @@
             {
                 if (selectedWorkOrderId != tId)
                 {
-                    selectedWorkOrderId = tId; isLockedMode = true;
+                    selectedWorkOrderId = tId;
+                    isLockedMode = true;
                     if (queryDictionary.TryGetValue("title", out var t)) surveyTitle = t;
                     if (queryDictionary.TryGetValue("address", out var a)) surveyAddress = a;
                     if (queryDictionary.TryGetValue("customer", out var c)) surveyCustomerName = c;
@@ -559,15 +912,46 @@
         }
     }
 
-    private async Task LoadWorkOrders()
+    private void SwitchMode(string targetMode)
     {
-        isLoadingOrders = true; apiErrorMessage = null;
+        string targetRoute = targetMode switch
+        {
+            "worklog" => "/work-log-quick",
+            "construction" => "/construction-report",
+            _ => "/site-survey"
+        };
+        NavManager.NavigateTo(targetRoute);
+    }
+
+    private async Task LoadEngineersAsync()
+    {
         try
         {
             if (!Http.DefaultRequestHeaders.Contains("ngrok-skip-browser-warning"))
                 Http.DefaultRequestHeaders.Add("ngrok-skip-browser-warning", "true");
 
-            var modeParam = IsConstructionMode ? "construction" : "survey";
+            var list = await Http.GetFromJsonAsync<List<EngineerSimpleDto>>($"{ApiBaseUrl}/api/WorkOrders/engineers");
+            if (list != null)
+            {
+                availableEngineers = list;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "載入工程師清單失敗");
+        }
+    }
+
+    private async Task LoadWorkOrders()
+    {
+        isLoadingOrders = true;
+        apiErrorMessage = null;
+        try
+        {
+            if (!Http.DefaultRequestHeaders.Contains("ngrok-skip-browser-warning"))
+                Http.DefaultRequestHeaders.Add("ngrok-skip-browser-warning", "true");
+
+            var modeParam = CurrentMode;
             var authState = await AuthStateProvider.GetAuthenticationStateAsync();
             var user = authState.User;
             var userId = user.FindFirst(c => c.Type == ClaimTypes.NameIdentifier)?.Value
@@ -580,14 +964,17 @@
             workOrders.Clear();
             foreach (var item in list) { workOrders.Add(item); }
 
-            if (workOrders.Count == 0) apiErrorMessage = "目前沒有指派給您的工單。";
+            if (workOrders.Count == 0) apiErrorMessage = "目前沒有符合此模式且指派給您的未結案工單。";
         }
         catch (Exception ex)
         {
             apiErrorMessage = $"連線失敗: {ex.Message}";
             Logger.LogError(ex, "API 連線失敗");
         }
-        finally { isLoadingOrders = false; }
+        finally
+        {
+            isLoadingOrders = false;
+        }
     }
 
     private async Task OnWorkOrderSelected(ChangeEventArgs e)
@@ -595,71 +982,257 @@
         if (int.TryParse(e.Value?.ToString(), out int selectedId))
         {
             selectedWorkOrderId = selectedId;
-            if (selectedId == 0) { surveyTitle = ""; surveyCustomerName = ""; }
+            if (selectedId == 0)
+            {
+                surveyTitle = "";
+                surveyCustomerName = "";
+            }
             else
             {
                 var selectedOrder = workOrders.FirstOrDefault(w => w.Id == selectedId);
                 if (selectedOrder != null)
                 {
-                    surveyTitle = selectedOrder.Title; surveyCustomerName = selectedOrder.CustomerName ?? "";
-                    if (!string.IsNullOrEmpty(selectedOrder.Address)) surveyAddress = selectedOrder.Address;
+                    surveyTitle = selectedOrder.Title;
+                    surveyCustomerName = selectedOrder.CustomerName ?? "";
+                    if (string.IsNullOrWhiteSpace(surveyAddress) && !string.IsNullOrEmpty(selectedOrder.Address))
+                    {
+                        surveyAddress = selectedOrder.Address;
+                    }
                 }
             }
             await SaveData();
         }
     }
 
-    private void UnlockMode() { isLockedMode = false; selectedWorkOrderId = 0; surveyTitle = ""; surveyCustomerName = ""; }
+    private void UnlockMode()
+    {
+        isLockedMode = false;
+        selectedWorkOrderId = 0;
+        surveyTitle = "";
+        surveyCustomerName = "";
+    }
+
+    private async Task ToggleParticipant(string userId)
+    {
+        if (selectedParticipantIds.Contains(userId))
+        {
+            selectedParticipantIds.Remove(userId);
+        }
+        else
+        {
+            selectedParticipantIds.Add(userId);
+        }
+        await SaveData();
+    }
+
+    private async Task AppendPhotoNotesToLogContent()
+    {
+        var notesList = photos
+            .Where(p => !string.IsNullOrWhiteSpace(p.Notes))
+            .Select(p => $"- {p.Notes.Trim()}")
+            .Distinct()
+            .ToList();
+
+        if (!notesList.Any()) return;
+
+        var combined = string.Join("\n", notesList);
+        if (string.IsNullOrWhiteSpace(logContent))
+        {
+            logContent = combined;
+        }
+        else if (!logContent.Contains(combined))
+        {
+            logContent = $"{logContent.TrimEnd()}\n{combined}";
+        }
+
+        await SaveData();
+    }
+
+    private async Task ApplyCurrentAddressToAllPhotos()
+    {
+        if (string.IsNullOrWhiteSpace(surveyAddress)) return;
+        foreach (var p in photos)
+        {
+            p.CapturedAddress = surveyAddress;
+        }
+        await SaveData();
+        StateHasChanged();
+    }
 
     private async Task HandleSubmit()
     {
-        isUploading = true; uploadMessage = null;
+        isUploading = true;
+        uploadMessage = null;
         try
         {
-            List<SurveyPhoto> photosToProcess = new List<SurveyPhoto>();
-            if (addWatermarkEnabled && cameraModule != null)
+            if (IsWorkLogMode)
             {
-                var timeString = DateTime.Now.ToString("yyyy/MM/dd HH:mm");
-                var addrString = string.IsNullOrEmpty(surveyAddress) ? "位置未定" : surveyAddress;
-                if (addrString.Length > 60) addrString = addrString.Substring(0, 59) + "...";
+                if (selectedWorkOrderId <= 0)
+                {
+                    throw new Exception("請先在上方選擇一張要建立施工日誌的工單！");
+                }
+                if (string.IsNullOrWhiteSpace(logContent))
+                {
+                    throw new Exception("請填寫「工作內容說明」後再提交日誌！");
+                }
+            }
+
+            if (addWatermarkEnabled && photos.Any() && cameraModule == null)
+            {
+                var v = DateTime.Now.Ticks;
+                cameraModule = await JSRuntime.InvokeAsync<IJSObjectReference>("import", $"./js/camera.js?v={v}");
+            }
+
+            List<SurveyPhoto> photosToProcess = new List<SurveyPhoto>();
+            if (addWatermarkEnabled && photos.Any() && cameraModule != null)
+            {
                 int count = 0;
                 foreach (var p in photos)
                 {
-                    count++; uploadStatusMessage = $"壓印浮水印 ({count}/{photos.Count})..."; StateHasChanged();
+                    count++;
+                    uploadStatusMessage = $"壓印浮水印 ({count}/{photos.Count})...";
+                    StateHasChanged();
+
+                    var timeString = !string.IsNullOrWhiteSpace(p.CapturedTime)
+                        ? p.CapturedTime
+                        : DateTime.Now.ToString("yyyy/MM/dd HH:mm");
+
+                    var rawAddr = !string.IsNullOrWhiteSpace(p.CapturedAddress)
+                        ? p.CapturedAddress
+                        : (string.IsNullOrWhiteSpace(surveyAddress) ? "位置未定" : surveyAddress);
+
+                    var addrString = rawAddr.Length > 60 ? rawAddr.Substring(0, 59) + "..." : rawAddr;
+
                     var newBase64 = await cameraModule.InvokeAsync<string>("addWatermark", p.ImageDataUrl, addrString, timeString);
-                    photosToProcess.Add(new SurveyPhoto { PhotoId = p.PhotoId, ImageDataUrl = newBase64, Notes = p.Notes });
+                    photosToProcess.Add(new SurveyPhoto
+                    {
+                        PhotoId = p.PhotoId,
+                        ImageDataUrl = newBase64,
+                        Notes = p.Notes,
+                        CapturedAddress = p.CapturedAddress,
+                        CapturedTime = p.CapturedTime,
+                        Latitude = p.Latitude,
+                        Longitude = p.Longitude
+                    });
                 }
             }
-            else { photosToProcess = photos; }
+            else
+            {
+                photosToProcess = photos;
+            }
 
-            if (selectedWorkOrderId == 0)
+            if (IsWorkLogMode)
+            {
+                await UploadToWorkLogApi(photosToProcess);
+                uploadMessage = "✅ 今日施工日誌與照片已成功建立！";
+            }
+            else if (selectedWorkOrderId == 0)
             {
                 if (string.IsNullOrWhiteSpace(surveyTitle)) throw new Exception("暫存模式請務必填寫「標題/名稱」。");
-                await UploadToDraftApi(photosToProcess); uploadMessage = "✅ 暫存建立成功！";
+                await UploadToDraftApi(photosToProcess);
+                uploadMessage = "✅ 暫存建立成功！";
             }
-            else { await UploadToWorkOrderApi(photosToProcess); }
+            else
+            {
+                await UploadToWorkOrderApi(photosToProcess);
+            }
+
             await ClearLocalData();
         }
-        catch (Exception ex) { uploadMessage = $"❌ 失敗: {ex.Message}"; Logger.LogError(ex, "提交過程錯誤"); }
-        finally { isUploading = false; }
+        catch (Exception ex)
+        {
+            uploadMessage = $"❌ 失敗: {ex.Message}";
+            Logger.LogError(ex, "提交過程錯誤");
+        }
+        finally
+        {
+            isUploading = false;
+        }
+    }
+
+    private async Task UploadToWorkLogApi(List<SurveyPhoto> finalPhotos)
+    {
+        uploadStatusMessage = "正在建立施工日誌與上傳照片...";
+        StateHasChanged();
+
+        var payload = new
+        {
+            WorkOrderId = selectedWorkOrderId,
+            CreatorId = currentUserId,
+            LogDate = logDate,
+            TimeSpent = logTimeSpent,
+            Content = logContent,
+            ParticipantIds = selectedParticipantIds.ToList(),
+            CustomParticipants = logCustomParticipants,
+            CustomParticipantCount = logCustomParticipantCount,
+            Photos = finalPhotos.Select(p => new
+            {
+                ImageDataUrl = p.ImageDataUrl,
+                Notes = p.Notes
+            }).ToList()
+        };
+
+        var response = await Http.PostAsJsonAsync($"{ApiBaseUrl}/api/WorkOrders/create-log", payload);
+        if (!response.IsSuccessStatusCode)
+        {
+            var errorMsg = await response.Content.ReadAsStringAsync();
+            throw new Exception($"API 錯誤: {response.StatusCode} - {errorMsg}");
+        }
     }
 
     private async Task UploadToDraftApi(List<SurveyPhoto> finalPhotos)
     {
-        uploadStatusMessage = "上傳暫存..."; StateHasChanged();
+        uploadStatusMessage = "上傳暫存...";
+        StateHasChanged();
         var authState = await AuthStateProvider.GetAuthenticationStateAsync();
         var userId = authState.User.FindFirst(c => c.Type == ClaimTypes.NameIdentifier)?.Value;
-        var payload = new { Title = surveyTitle, Address = surveyAddress, CreatorId = userId, Photos = finalPhotos.Select(p => new { ImageDataUrl = p.ImageDataUrl, Notes = p.Notes, Category = IsConstructionMode ? "施工中" : "施工前" }).ToList() };
+
+        var primaryAddress = finalPhotos.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.CapturedAddress))?.CapturedAddress ?? surveyAddress;
+
+        var payload = new
+        {
+            Title = surveyTitle,
+            Address = primaryAddress,
+            CreatorId = userId,
+            Photos = finalPhotos.Select(p => new
+            {
+                ImageDataUrl = p.ImageDataUrl,
+                Notes = p.Notes,
+                Category = IsConstructionMode ? "施工中" : "施工前"
+            }).ToList()
+        };
         var response = await Http.PostAsJsonAsync($"{ApiBaseUrl}/api/Drafts/create", payload);
-        if (!response.IsSuccessStatusCode) { var errorMsg = await response.Content.ReadAsStringAsync(); throw new Exception($"API 錯誤: {response.StatusCode} - {errorMsg}"); }
+        if (!response.IsSuccessStatusCode)
+        {
+            var errorMsg = await response.Content.ReadAsStringAsync();
+            throw new Exception($"API 錯誤: {response.StatusCode} - {errorMsg}");
+        }
     }
 
     private async Task UploadToWorkOrderApi(List<SurveyPhoto> finalPhotos)
     {
-        uploadStatusMessage = "上傳伺服器..."; StateHasChanged();
-        var payload = new { WorkOrderId = selectedWorkOrderId, Address = surveyAddress, UploadMode = IsConstructionMode ? "construction" : "survey", Photos = finalPhotos };
+        uploadStatusMessage = "上傳伺服器...";
+        StateHasChanged();
+
+        var primaryAddress = finalPhotos.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.CapturedAddress))?.CapturedAddress ?? surveyAddress;
+
+        var payload = new
+        {
+            WorkOrderId = selectedWorkOrderId,
+            Address = primaryAddress,
+            UploadMode = IsConstructionMode ? "construction" : "survey",
+            Photos = finalPhotos
+        };
         var response = await Http.PostAsJsonAsync($"{ApiBaseUrl}/api/WorkOrders/upload", payload);
-        if (response.IsSuccessStatusCode) { uploadMessage = "✅ 上傳成功！"; } else { var errorMsg = await response.Content.ReadAsStringAsync(); throw new Exception($"API 錯誤: {response.StatusCode} - {errorMsg}"); }
+        if (response.IsSuccessStatusCode)
+        {
+            uploadMessage = "✅ 上傳成功！";
+        }
+        else
+        {
+            var errorMsg = await response.Content.ReadAsStringAsync();
+            throw new Exception($"API 錯誤: {response.StatusCode} - {errorMsg}");
+        }
     }
 
     private string? previewImageUrl = null;
@@ -670,7 +1243,8 @@
 
     private async Task StartCameraMode()
     {
-        isCameraActive = true; await Task.Delay(100);
+        isCameraActive = true;
+        await Task.Delay(100);
 
         dotNetHelper = DotNetObjectReference.Create(this);
         var v = DateTime.Now.Ticks;
@@ -683,7 +1257,7 @@
             await cameraModule.InvokeVoidAsync("enterFullScreen");
         }
 
-        if (currentLocation == null) await GetLocation();
+        _ = UpdateLocationIfMovedAsync(forceUpdate: false);
     }
 
     private async Task StartCamera(string? deviceId)
@@ -721,29 +1295,150 @@
 
     private async Task StopCameraMode()
     {
-        await StopCamera(); isCameraActive = false; isTorchOn = false;
+        await StopCamera();
+        isCameraActive = false;
+        isTorchOn = false;
     }
-    private async Task StopCamera() { if (cameraModule != null) await cameraModule.InvokeVoidAsync("stopCamera"); }
-    private async Task CapturePhoto() { if (cameraModule != null && dotNetHelper != null) { flashClass = "flash-effect flash-animation"; StateHasChanged(); await cameraModule.InvokeVoidAsync("takePicture", dotNetHelper, videoElement); await Task.Delay(300); flashClass = "flash-effect"; StateHasChanged(); } }
-    [JSInvokable] public async Task ReceivePhoto(string data) { photos.Insert(0, new SurveyPhoto { ImageDataUrl = data }); lastPhotoUrl = data; await InvokeAsync(StateHasChanged); await SaveData(); }
 
-    // --- 本機資料與定位 ---
-    private async Task DeletePhoto(SurveyPhoto p) { photos.Remove(p); if (p.ImageDataUrl == lastPhotoUrl) lastPhotoUrl = photos.Any() ? photos.First().ImageDataUrl : ""; await SaveData(); }
-    private async Task ClearLocalData() { if (dbModule != null) await dbModule.InvokeVoidAsync("clearSurveyData"); photos.Clear(); if (!isLockedMode) { selectedWorkOrderId = 0; surveyTitle = ""; surveyAddress = ""; surveyCustomerName = ""; } lastPhotoUrl = ""; await InvokeAsync(StateHasChanged); }
-    private async Task SaveData() { if (dbModule != null) { var draft = new SurveyDraftData { WorkOrderId = selectedWorkOrderId, Title = surveyTitle, Address = surveyAddress, CustomerName = surveyCustomerName, Photos = photos }; await dbModule.InvokeVoidAsync("saveSurveyData", draft); } }
-    private async Task LoadData() { if (dbModule != null) { var data = await dbModule.InvokeAsync<SurveyDraftData>("loadSurveyData"); if (data != null && (data.WorkOrderId != 0 || (data.Photos != null && data.Photos.Any()))) { if (!isLockedMode) { selectedWorkOrderId = data.WorkOrderId; surveyTitle = data.Title ?? ""; surveyAddress = data.Address ?? ""; surveyCustomerName = data.CustomerName ?? ""; photos = data.Photos ?? new List<SurveyPhoto>(); if (selectedWorkOrderId != 0 && !workOrders.Any(w => w.Id == selectedWorkOrderId)) workOrders.Add(new SurveyWorkOrderDto { Id = selectedWorkOrderId, Title = surveyTitle, Address = surveyAddress, CustomerName = surveyCustomerName }); if (photos.Any()) lastPhotoUrl = photos.First().ImageDataUrl; } } await InvokeAsync(StateHasChanged); } }
-    private async void OnLocationChanged(object? sender, LocationChangedEventArgs e) { await InvokeAsync(async () => { if (!isLockedMode) { workOrders.Clear(); surveyTitle = ""; surveyAddress = ""; await LoadWorkOrders(); } StateHasChanged(); }); }
-    private async Task GetLocation() { if (cameraModule == null) return; try { currentLocation = await cameraModule.InvokeAsync<LocationData>("getCurrentLocation"); if (currentLocation != null) { await ResolveAddress(currentLocation); await InvokeAsync(StateHasChanged); } } catch (Exception ex) { Logger.LogError(ex, "定位失敗"); } }
-
-    // --- ★★★ 修正後的地址定位邏輯 (無門牌時自動補座標) ★★★ ---
-    private async Task ResolveAddress(LocationData loc)
+    private async Task StopCamera()
     {
-        // 1. 地址鎖定 (如果已經有手動輸入或之前定位過且有拍照，就不覆蓋，除非清空)
-        if (photos.Any() && !string.IsNullOrWhiteSpace(surveyAddress))
+        if (cameraModule != null) await cameraModule.InvokeVoidAsync("stopCamera");
+    }
+
+    private async Task CapturePhoto()
+    {
+        if (cameraModule != null && dotNetHelper != null)
         {
-            return;
+            flashClass = "flash-effect flash-animation";
+            StateHasChanged();
+            await cameraModule.InvokeVoidAsync("takePicture", dotNetHelper, videoElement);
+            await Task.Delay(300);
+            flashClass = "flash-effect";
+            StateHasChanged();
+        }
+    }
+
+    [JSInvokable]
+    public async Task ReceivePhoto(string data)
+    {
+        var newPhoto = new SurveyPhoto
+        {
+            ImageDataUrl = data,
+            CapturedTime = DateTime.Now.ToString("yyyy/MM/dd HH:mm"),
+            CapturedAddress = surveyAddress,
+            Latitude = currentLocation?.Latitude ?? anchorLocation?.Latitude,
+            Longitude = currentLocation?.Longitude ?? anchorLocation?.Longitude
+        };
+
+        photos.Insert(0, newPhoto);
+        lastPhotoUrl = data;
+        await InvokeAsync(StateHasChanged);
+        await SaveData();
+
+        _ = CheckAndUpdatePhotoLocationAsync(newPhoto);
+    }
+
+    private async Task CheckAndUpdatePhotoLocationAsync(SurveyPhoto targetPhoto)
+    {
+        try
+        {
+            bool wasEmpty = string.IsNullOrWhiteSpace(targetPhoto.CapturedAddress);
+            bool locationChanged = await UpdateLocationIfMovedAsync(forceUpdate: false);
+
+            if ((wasEmpty || locationChanged) && !string.IsNullOrWhiteSpace(surveyAddress))
+            {
+                targetPhoto.CapturedAddress = surveyAddress;
+                targetPhoto.Latitude = currentLocation?.Latitude;
+                targetPhoto.Longitude = currentLocation?.Longitude;
+                await SaveData();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "更新照片定位時發生錯誤");
+        }
+    }
+
+    // --- 智慧距離偵測與逆向地理編碼核心邏輯 ---
+
+    private async Task<bool> UpdateLocationIfMovedAsync(bool forceUpdate = false)
+    {
+        if (cameraModule == null)
+        {
+            var v = DateTime.Now.Ticks;
+            cameraModule = await JSRuntime.InvokeAsync<IJSObjectReference>("import", $"./js/camera.js?v={v}");
         }
 
+        try
+        {
+            isResolvingLocation = true;
+            await InvokeAsync(StateHasChanged);
+
+            var newLoc = await cameraModule.InvokeAsync<LocationData>("getCurrentLocation");
+            if (newLoc == null) return false;
+
+            currentLocation = newLoc;
+
+            bool needReverseGeocode = forceUpdate
+                                      || anchorLocation == null
+                                      || string.IsNullOrWhiteSpace(surveyAddress);
+
+            if (!needReverseGeocode && anchorLocation != null)
+            {
+                double distance = CalculateDistanceInMeters(
+                    anchorLocation.Latitude, anchorLocation.Longitude,
+                    newLoc.Latitude, newLoc.Longitude);
+
+                if (distance >= DistanceThresholdMeters)
+                {
+                    needReverseGeocode = true;
+                }
+            }
+
+            if (needReverseGeocode)
+            {
+                string? resolved = await FetchAddressFromLocationAsync(newLoc);
+                if (!string.IsNullOrWhiteSpace(resolved))
+                {
+                    surveyAddress = resolved;
+                    anchorLocation = new LocationData { Latitude = newLoc.Latitude, Longitude = newLoc.Longitude };
+                    await SaveData();
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "定位檢測失敗");
+        }
+        finally
+        {
+            isResolvingLocation = false;
+            await InvokeAsync(StateHasChanged);
+        }
+
+        return false;
+    }
+
+    private double CalculateDistanceInMeters(double lat1, double lon1, double lat2, double lon2)
+    {
+        const double R = 6371000;
+        double dLat = DegreesToRadians(lat2 - lat1);
+        double dLon = DegreesToRadians(lon2 - lon1);
+
+        double a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
+                   Math.Cos(DegreesToRadians(lat1)) * Math.Cos(DegreesToRadians(lat2)) *
+                   Math.Sin(dLon / 2) * Math.Sin(dLon / 2);
+
+        double c = 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
+        return R * c;
+    }
+
+    private double DegreesToRadians(double degrees) => degrees * Math.PI / 180.0;
+
+    private async Task<string?> FetchAddressFromLocationAsync(LocationData loc)
+    {
         try
         {
             string url = $"https://nominatim.openstreetmap.org/reverse?format=json&lat={loc.Latitude}&lon={loc.Longitude}&zoom=18&addressdetails=1";
@@ -759,71 +1454,213 @@
                     var addr = addressData.address;
                     string cityStr = addr.city ?? addr.county ?? "";
 
-                    // 行政區判斷
                     string[] districtCandidates = { addr.district, addr.town, addr.city_district, addr.suburb };
-                    // 優先找結尾是 "區"、"鄉"、"鎮" 的字串
                     string districtStr = districtCandidates.FirstOrDefault(s => !string.IsNullOrEmpty(s) && (s.EndsWith("區") || s.EndsWith("鄉") || s.EndsWith("鎮")))
-                                         // 如果都沒有，就退而求其次拿第一個非空的
                                          ?? districtCandidates.FirstOrDefault(s => !string.IsNullOrEmpty(s))
                                          ?? "";
 
                     string roadStr = addr.road ?? "";
                     string numberStr = "";
 
-                    // 判斷是否有門牌
                     bool hasNumber = !string.IsNullOrEmpty(addr.house_number);
-
                     if (hasNumber)
                     {
                         string rawNum = addr.house_number.Trim();
                         numberStr = rawNum.EndsWith("號") ? rawNum : $"{rawNum}號";
                     }
 
-                    // 組裝：市 + 區 + 路 + 號
                     string fullAddress = $"{cityStr}{districtStr}{roadStr}{numberStr}";
 
-                    // ★ [新增功能] 如果沒有門牌號碼，強制補上座標方便導航
                     if (!hasNumber)
                     {
-                        // 取小數點後 6 位，精確度約 0.1 公尺
                         fullAddress += $" (📍座標: {loc.Latitude:F6}, {loc.Longitude:F6})";
                     }
 
-                    // 最終檢查：如果組出來的地址太短 (例如定位失敗只抓到市)，改用 API 提供的完整顯示名稱，並也補上座標
                     if (string.IsNullOrWhiteSpace(fullAddress) || fullAddress.Length < 5)
                     {
                         string fallback = addressData.display_name ?? "";
-                        // 確保 fallback 也有座標
-                        surveyAddress = fallback + $" (📍座標: {loc.Latitude:F6}, {loc.Longitude:F6})";
+                        return fallback + $" (📍座標: {loc.Latitude:F6}, {loc.Longitude:F6})";
                     }
                     else
                     {
-                        surveyAddress = fullAddress;
+                        return fullAddress;
                     }
-
-                    await SaveData();
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "反向地理編碼失敗");
+        }
+        return $"📍座標: {loc.Latitude:F6}, {loc.Longitude:F6}";
     }
 
-    public void Dispose() { NavManager.LocationChanged -= OnLocationChanged; }
-    public async ValueTask DisposeAsync() { await StopCamera(); if (cameraModule != null) await cameraModule.DisposeAsync(); if (dbModule != null) await dbModule.DisposeAsync(); if (dotNetHelper != null) dotNetHelper.Dispose(); }
-    public class LocationData { public double Latitude { get; set; } public double Longitude { get; set; } }
-    public class NominatimResponse { public string display_name { get; set; } public AddressDetail address { get; set; } }
+    // --- 本機資料管理 ---
+    private async Task DeletePhoto(SurveyPhoto p)
+    {
+        photos.Remove(p);
+        if (p.ImageDataUrl == lastPhotoUrl)
+        {
+            lastPhotoUrl = photos.Any() ? photos.First().ImageDataUrl : "";
+        }
+        if (!photos.Any())
+        {
+            anchorLocation = null;
+        }
+        await SaveData();
+    }
+
+    private async Task ClearLocalData()
+    {
+        if (dbModule != null) await dbModule.InvokeVoidAsync("clearSurveyData");
+        photos.Clear();
+        anchorLocation = null;
+        currentLocation = null;
+        logContent = "";
+        logCustomParticipants = "";
+        logCustomParticipantCount = 0;
+        logDate = DateTime.Today;
+        logTimeSpent = 8m;
+
+        if (!isLockedMode)
+        {
+            selectedWorkOrderId = 0;
+            surveyTitle = "";
+            surveyAddress = "";
+            surveyCustomerName = "";
+        }
+        lastPhotoUrl = "";
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SaveData()
+    {
+        if (dbModule != null)
+        {
+            var draft = new SurveyDraftData
+            {
+                WorkOrderId = selectedWorkOrderId,
+                Title = surveyTitle,
+                Address = surveyAddress,
+                CustomerName = surveyCustomerName,
+                AnchorLatitude = anchorLocation?.Latitude,
+                AnchorLongitude = anchorLocation?.Longitude,
+                Photos = photos,
+                LogDate = logDate,
+                LogTimeSpent = logTimeSpent,
+                LogContent = logContent,
+                SelectedParticipantIds = selectedParticipantIds.ToList(),
+                LogCustomParticipants = logCustomParticipants,
+                LogCustomParticipantCount = logCustomParticipantCount
+            };
+            await dbModule.InvokeVoidAsync("saveSurveyData", draft);
+        }
+    }
+
+    private async Task LoadData()
+    {
+        if (dbModule != null)
+        {
+            var data = await dbModule.InvokeAsync<SurveyDraftData>("loadSurveyData");
+            if (data != null && (data.WorkOrderId != 0 || (data.Photos != null && data.Photos.Any()) || !string.IsNullOrWhiteSpace(data.LogContent)))
+            {
+                if (!isLockedMode)
+                {
+                    selectedWorkOrderId = data.WorkOrderId;
+                    surveyTitle = data.Title ?? "";
+                    surveyAddress = data.Address ?? "";
+                    surveyCustomerName = data.CustomerName ?? "";
+                    photos = data.Photos ?? new List<SurveyPhoto>();
+
+                    if (data.LogDate.HasValue) logDate = data.LogDate.Value;
+                    if (data.LogTimeSpent.HasValue && data.LogTimeSpent.Value > 0) logTimeSpent = data.LogTimeSpent.Value;
+                    if (!string.IsNullOrWhiteSpace(data.LogContent)) logContent = data.LogContent;
+                    if (data.SelectedParticipantIds != null && data.SelectedParticipantIds.Any())
+                    {
+                        selectedParticipantIds = data.SelectedParticipantIds.ToHashSet();
+                    }
+                    if (!string.IsNullOrWhiteSpace(data.LogCustomParticipants)) logCustomParticipants = data.LogCustomParticipants;
+                    if (data.LogCustomParticipantCount.HasValue) logCustomParticipantCount = data.LogCustomParticipantCount.Value;
+
+                    if (data.AnchorLatitude.HasValue && data.AnchorLongitude.HasValue)
+                    {
+                        anchorLocation = new LocationData
+                        {
+                            Latitude = data.AnchorLatitude.Value,
+                            Longitude = data.AnchorLongitude.Value
+                        };
+                    }
+
+                    foreach (var p in photos)
+                    {
+                        if (string.IsNullOrWhiteSpace(p.CapturedAddress) && !string.IsNullOrWhiteSpace(surveyAddress))
+                        {
+                            p.CapturedAddress = surveyAddress;
+                        }
+                    }
+
+                    if (selectedWorkOrderId != 0 && !workOrders.Any(w => w.Id == selectedWorkOrderId))
+                    {
+                        workOrders.Add(new SurveyWorkOrderDto
+                        {
+                            Id = selectedWorkOrderId,
+                            Title = surveyTitle,
+                            Address = surveyAddress,
+                            CustomerName = surveyCustomerName
+                        });
+                    }
+                    if (photos.Any()) lastPhotoUrl = photos.First().ImageDataUrl;
+                }
+            }
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        await InvokeAsync(async () =>
+        {
+            await LoadWorkOrders();
+            StateHasChanged();
+        });
+    }
+
+    public void Dispose()
+    {
+        NavManager.LocationChanged -= OnLocationChanged;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopCamera();
+        if (cameraModule != null) await cameraModule.DisposeAsync();
+        if (dbModule != null) await dbModule.DisposeAsync();
+        if (dotNetHelper != null) dotNetHelper.Dispose();
+    }
+
+    public class LocationData
+    {
+        public double Latitude { get; set; }
+        public double Longitude { get; set; }
+    }
+
+    public class NominatimResponse
+    {
+        public string display_name { get; set; } = string.Empty;
+        public AddressDetail address { get; set; } = new();
+    }
 
     public class AddressDetail
     {
-        public string city { get; set; }
-        public string county { get; set; }
-        public string district { get; set; }
-        public string town { get; set; }
-        public string road { get; set; }
-        public string house_number { get; set; }
-        public string city_district { get; set; }
-        public string suburb { get; set; }
-        public string village { get; set; }
-        public string neighbourhood { get; set; }
+        public string city { get; set; } = string.Empty;
+        public string county { get; set; } = string.Empty;
+        public string district { get; set; } = string.Empty;
+        public string town { get; set; } = string.Empty;
+        public string road { get; set; } = string.Empty;
+        public string house_number { get; set; } = string.Empty;
+        public string city_district { get; set; } = string.Empty;
+        public string suburb { get; set; } = string.Empty;
+        public string village { get; set; } = string.Empty;
+        public string neighbourhood { get; set; } = string.Empty;
     }
 }

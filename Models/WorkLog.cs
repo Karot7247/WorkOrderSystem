@@ -49,5 +49,6 @@ namespace WorkOrderSystem.Models
 
         public virtual ICollection<WorkLogParticipant> Participants { get; set; } = new List<WorkLogParticipant>();
         public virtual ICollection<WorkLogHistory> Histories { get; set; } = new List<WorkLogHistory>();
+        public int CustomParticipantCount { get; set; } = 0;
     }
 }

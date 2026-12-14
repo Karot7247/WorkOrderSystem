@@ -71,7 +71,9 @@ namespace WorkOrderSystem.Models
         [MaxLength(100)] // 檔名可能稍長，增加長度限制
         public string? RelatedQuotationFileName { get; set; } // 儲存不含副檔名的完整檔名
 
-       
+        public decimal? OnSiteQuoteAmount { get; set; }
+        public bool IsAmountCollected { get; set; }
+        public string? CollectorSignature { get; set; }
 
     }
 

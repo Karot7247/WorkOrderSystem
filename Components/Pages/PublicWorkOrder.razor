@@ -1,11 +1,14 @@
 ﻿@page "/public/view/{AccessToken:guid}"
 @rendermode InteractiveServer
+@using System.Text.Json
 @using WorkOrderSystem.Data
 @using WorkOrderSystem.Models
 @using Microsoft.EntityFrameworkCore
 @using QRCoder
 @inject IServiceScopeFactory ScopeFactory
 @inject NavigationManager NavigationManager
+@inject IConfiguration Configuration
+@inject IJSRuntime JSRuntime
 
 <PageTitle>工單資料下載</PageTitle>
 
@@ -18,7 +21,7 @@
     }
     else
     {
-        <div class="card">
+        <div class="card shadow-sm">
             <div class="card-header">
                 <div class="row align-items-center">
                     <div class="col">
@@ -36,37 +39,92 @@
                 </div>
             </div>
             <div class="card-body">
-                <h5 class="card-title">@workOrder.Title</h5>
-                <p class="card-text">客戶: @workOrder.CustomerName</p>
+                <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                    <div>
+                        <h5 class="card-title mb-1">@workOrder.Title</h5>
+                        <p class="card-text text-muted mb-0">客戶: @workOrder.CustomerName</p>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="SharePublicPageAsync">
+                        <i class="bi bi-link-45deg me-1"></i> 分享本下載頁
+                    </button>
+                </div>
                 <hr />
 
-                <h5><i class="bi bi-file-earmark-pdf-fill text-danger"></i> 確認單與照片下載</h5>
-                <p class="mb-4">
-                    <div class="d-flex flex-wrap gap-2">
-                        @if (!string.IsNullOrEmpty(workOrder.GeneratedPdfPath))
-                        {
-                            <a href="@workOrder.GeneratedPdfPath" class="btn btn-danger" download>
-                                <i class="bi bi-download me-1"></i> 下載 PDF 確認單
-                            </a>
-                        }
-                        else
-                        {
-                            <a href="#" class="btn btn-danger disabled">尚無可用 PDF</a>
-                        }
+                <h5 class="mb-3"><i class="bi bi-file-earmark-pdf-fill text-danger me-1"></i> 確認單與照片下載／分享</h5>
 
-                        @* ✨ [新增] 打包下載所有照片的按鈕 ✨ *@
-                        @if (workOrder.Photos != null && workOrder.Photos.Any())
+                @if (!string.IsNullOrEmpty(shareFeedbackMessage))
+                {
+                    <div class="alert @(shareFeedbackIsSuccess ? "alert-success" : "alert-warning") alert-dismissible fade show py-2 small" role="alert">
+                        <i class="bi @(shareFeedbackIsSuccess ? "bi-check-circle-fill" : "bi-info-circle-fill") me-1"></i>
+                        @shareFeedbackMessage
+                        <button type="button" class="btn-close py-2" aria-label="Close" @onclick="ClearShareFeedback"></button>
+
+                        @if (!string.IsNullOrEmpty(manualCopyText))
                         {
-                            <a href="/api/download/photos/@AccessToken" class="btn btn-primary" target="_blank">
-                                <i class="bi bi-file-earmark-zip-fill me-1"></i> 下載所有照片 (@workOrder.Photos.Count)
-                            </a>
+                            <textarea class="form-control form-control-sm mt-2 bg-white" rows="3" readonly>@manualCopyText</textarea>
                         }
                     </div>
-                </p>
+                }
+
+                <div class="row g-3 mb-4">
+                    @* PDF 確認單區塊 *@
+                    <div class="col-md-6">
+                        <div class="p-3 bg-light border rounded-3 h-100 d-flex flex-column justify-content-between">
+                            <div class="small fw-bold text-secondary mb-2">
+                                <i class="bi bi-file-earmark-pdf-fill text-danger me-1"></i> 工程竣工確認單 (PDF)
+                            </div>
+                            <div class="d-flex flex-wrap gap-2">
+                                @if (!string.IsNullOrEmpty(workOrder.GeneratedPdfPath))
+                                {
+                                    <a href="@($"{workOrder.GeneratedPdfPath}?v={pdfCacheBuster}")" class="btn btn-danger" download>
+                                        <i class="bi bi-download me-1"></i> 下載 PDF 確認單
+                                    </a>
+                                    <button type="button" class="btn btn-outline-danger" @onclick="SharePdfLinkAsync">
+                                        <i class="bi bi-share-fill me-1"></i> 分享 PDF 連結
+                                    </button>
+                                    <a href="@BuildLineShareUrl(PdfShareText, PdfDownloadUrl)" target="_blank" rel="noopener noreferrer" class="btn btn-outline-success" title="透過 LINE 傳送 PDF 下載連結">
+                                        <i class="bi bi-line me-1"></i> LINE
+                                    </a>
+                                }
+                                else
+                                {
+                                    <a href="#" class="btn btn-danger disabled">尚無可用 PDF</a>
+                                }
+                            </div>
+                        </div>
+                    </div>
+
+                    @* 打包照片區塊 *@
+                    <div class="col-md-6">
+                        <div class="p-3 bg-light border rounded-3 h-100 d-flex flex-column justify-content-between">
+                            <div class="small fw-bold text-secondary mb-2">
+                                <i class="bi bi-file-earmark-zip-fill text-primary me-1"></i> 現場與施工照片打包檔 (ZIP)
+                            </div>
+                            <div class="d-flex flex-wrap gap-2">
+                                @if (workOrder.Photos != null && workOrder.Photos.Any())
+                                {
+                                    <a href="/api/download/photos/@AccessToken" class="btn btn-primary" target="_blank">
+                                        <i class="bi bi-file-earmark-zip-fill me-1"></i> 下載所有照片 (@workOrder.Photos.Count)
+                                    </a>
+                                    <button type="button" class="btn btn-outline-primary" @onclick="SharePhotosZipLinkAsync">
+                                        <i class="bi bi-share-fill me-1"></i> 分享打包照片連結
+                                    </button>
+                                    <a href="@BuildLineShareUrl(PhotosZipShareText, PhotosZipDownloadUrl)" target="_blank" rel="noopener noreferrer" class="btn btn-outline-success" title="透過 LINE 傳送照片包下載連結">
+                                        <i class="bi bi-line me-1"></i> LINE
+                                    </a>
+                                }
+                                else
+                                {
+                                    <button type="button" class="btn btn-primary" disabled>尚無附件照片</button>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                </div>
 
                 @if (workOrder.Photos != null && workOrder.Photos.Any())
                 {
-                    <h5 class="mt-5"><i class="bi bi-images text-primary"></i> 附件照片明細 (@workOrder.Photos.Count)</h5>
+                    <h5 class="mt-4"><i class="bi bi-images text-primary"></i> 附件照片明細 (@workOrder.Photos.Count)</h5>
                     <div class="list-group">
                         @foreach (var photo in workOrder.Photos)
                         {
@@ -82,48 +140,241 @@
     }
 </div>
 
-
 @code {
     [Parameter]
     public Guid AccessToken { get; set; }
 
     private WorkOrder? workOrder;
-    private string? qrCodeAsBase64; // 新增：儲存 QR Code 圖片資料
+    private string? qrCodeAsBase64;
+    private string? shareFeedbackMessage;
+    private bool shareFeedbackIsSuccess = true;
+    private string? manualCopyText;
+    private long pdfCacheBuster = DateTimeOffset.Now.ToUnixTimeSeconds();
+
+    private string PdfDownloadUrl =>
+        !string.IsNullOrWhiteSpace(workOrder?.GeneratedPdfPath)
+            ? $"{BuildPublicAbsoluteUrl(workOrder.GeneratedPdfPath)}?v={pdfCacheBuster}"
+            : string.Empty;
+
+    private string PhotosZipDownloadUrl =>
+        $"{GetPublicBaseUrl()}/api/download/photos/{AccessToken}";
+
+    private string PublicPageUrl =>
+        $"{GetPublicBaseUrl()}/public/view/{AccessToken}";
+
+    private string PdfShareText =>
+        $"您好，這是「{workOrder?.CustomerName} - {workOrder?.Title}」的工程竣工確認單 PDF 下載連結：";
+
+    private string PhotosZipShareText =>
+        $"您好，這是「{workOrder?.CustomerName} - {workOrder?.Title}」的施工照片打包檔（共 {workOrder?.Photos?.Count ?? 0} 張）下載連結：";
+
+    private string PublicPageShareText =>
+        $"您好，這是「{workOrder?.CustomerName} - {workOrder?.Title}」的工單資料與照片下載頁面：";
 
     protected override async Task OnInitializedAsync()
     {
+        pdfCacheBuster = DateTimeOffset.Now.ToUnixTimeSeconds();
+
         using var scope = ScopeFactory.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
 
         workOrder = await context.WorkOrders
+            .AsNoTracking()
             .Include(wo => wo.Photos)
             .FirstOrDefaultAsync(wo => wo.PublicAccessToken == AccessToken);
 
-        // 如果成功找到工單，就產生 QR Code
         if (workOrder != null)
         {
             GenerateQrCode();
         }
     }
 
-    // 新增：產生 QR Code 的方法
+    private string GetPublicBaseUrl()
+    {
+        var rawUrl = Configuration["ApplicationSettings:BaseUrl"];
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            rawUrl = NavigationManager.BaseUri;
+        }
+
+        if (Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out var uri))
+        {
+            var builder = new UriBuilder(uri);
+            if (builder.Port == 7209 && !builder.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+            {
+                builder.Port = -1;
+            }
+            return builder.Uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+        }
+
+        return rawUrl.Trim().TrimEnd('/');
+    }
+
+    private string BuildPublicAbsoluteUrl(string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath))
+            return string.Empty;
+
+        if (Uri.TryCreate(relativePath, UriKind.Absolute, out var absUri))
+        {
+            var builder = new UriBuilder(absUri);
+            if (builder.Port == 7209 && !builder.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+            {
+                builder.Port = -1;
+            }
+            return builder.Uri.AbsoluteUri;
+        }
+
+        var normalized = relativePath.Replace('\\', '/');
+        var segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var encodedPath = string.Join("/", segments.Select(seg =>
+        {
+            try
+            {
+                return Uri.EscapeDataString(Uri.UnescapeDataString(seg));
+            }
+            catch (UriFormatException)
+            {
+                return Uri.EscapeDataString(seg);
+            }
+        }));
+
+        return $"{GetPublicBaseUrl()}/{encodedPath}";
+    }
+
+    private string BuildLineShareUrl(string messageText, string targetUrl)
+    {
+        var fullMessage = $"{messageText}\n{targetUrl}";
+        return $"https://line.me/R/share?text={Uri.EscapeDataString(fullMessage)}";
+    }
+
     private void GenerateQrCode()
     {
-        // 直接取得當前頁面的完整網址
-        var currentUrl = NavigationManager.Uri;
-
         using var qrGenerator = new QRCodeGenerator();
-        using var qrCodeData = qrGenerator.CreateQrCode(currentUrl, QRCodeGenerator.ECCLevel.Q);
+        using var qrCodeData = qrGenerator.CreateQrCode(PublicPageUrl, QRCodeGenerator.ECCLevel.Q);
         using var qrCode = new PngByteQRCode(qrCodeData);
         var qrCodeBytes = qrCode.GetGraphic(20);
         qrCodeAsBase64 = $"data:image/png;base64,{Convert.ToBase64String(qrCodeBytes)}";
+    }
+
+    private async Task SharePdfLinkAsync()
+    {
+        if (workOrder == null || string.IsNullOrEmpty(PdfDownloadUrl)) return;
+        await ShareOrCopyAsync(
+            title: $"{workOrder.CustomerName} - 工程竣工確認單 (PDF)",
+            text: PdfShareText,
+            url: PdfDownloadUrl,
+            successLabel: "PDF 確認單下載連結");
+    }
+
+    private async Task SharePhotosZipLinkAsync()
+    {
+        if (workOrder == null || workOrder.Photos == null || !workOrder.Photos.Any()) return;
+        await ShareOrCopyAsync(
+            title: $"{workOrder.CustomerName} - 施工照片打包檔 ({workOrder.Photos.Count} 張)",
+            text: PhotosZipShareText,
+            url: PhotosZipDownloadUrl,
+            successLabel: "打包照片下載連結");
+    }
+
+    private async Task SharePublicPageAsync()
+    {
+        if (workOrder == null) return;
+        await ShareOrCopyAsync(
+            title: $"{workOrder.CustomerName} - 工單資料下載",
+            text: PublicPageShareText,
+            url: PublicPageUrl,
+            successLabel: "工單資料下載頁連結");
+    }
+
+    private async Task ShareOrCopyAsync(string title, string text, string url, string successLabel)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+
+        var fullText = $"{text}\n{url}";
+        var payloadJson = JsonSerializer.Serialize(new
+        {
+            title,
+            text,
+            url,
+            fullText
+        });
+
+        var js = $@"(async function(p) {{
+            try {{
+                if (navigator.share) {{
+                    await navigator.share({{ title: p.title, text: p.text, url: p.url }});
+                    return 'shared';
+                }}
+            }} catch (err) {{
+                if (err && err.name === 'AbortError') return 'cancelled';
+            }}
+
+            try {{
+                if (navigator.clipboard && navigator.clipboard.writeText) {{
+                    await navigator.clipboard.writeText(p.fullText);
+                    return 'copied';
+                }}
+            }} catch (err) {{}}
+
+            try {{
+                const ta = document.createElement('textarea');
+                ta.value = p.fullText;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.focus();
+                ta.select();
+                const ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+                if (ok) return 'copied';
+            }} catch (err) {{}}
+
+            return 'manual';
+        }})({payloadJson})";
+
+        try
+        {
+            var result = await JSRuntime.InvokeAsync<string>("eval", js);
+            if (result == "shared")
+            {
+                shareFeedbackMessage = $"已開啟系統分享：{successLabel}";
+                shareFeedbackIsSuccess = true;
+                manualCopyText = null;
+            }
+            else if (result == "copied")
+            {
+                shareFeedbackMessage = $"已複製「{successLabel}」（含說明文字與下載網址），可直接貼上給客戶！";
+                shareFeedbackIsSuccess = true;
+                manualCopyText = null;
+            }
+            else if (result == "manual")
+            {
+                shareFeedbackMessage = "目前瀏覽器限制自動複製，請直接複製下方內容傳給客戶：";
+                shareFeedbackIsSuccess = false;
+                manualCopyText = fullText;
+            }
+        }
+        catch
+        {
+            shareFeedbackMessage = "請直接複製下方內容傳給客戶：";
+            shareFeedbackIsSuccess = false;
+            manualCopyText = fullText;
+        }
+
+        StateHasChanged();
+    }
+
+    private void ClearShareFeedback()
+    {
+        shareFeedbackMessage = null;
+        manualCopyText = null;
     }
 
     private string GenerateFriendlyPhotoName(WorkOrderPhoto photo)
     {
         var customer = workOrder?.CustomerName ?? "Photo";
         var title = workOrder?.Title ?? "WorkOrder";
-        // 確保檔名不會過長
         var shortTitle = title.Length > 10 ? title.Substring(0, 10) : title;
         return $"{customer}-{shortTitle}-{photo.Category}-{photo.Id}.jpg";
     }

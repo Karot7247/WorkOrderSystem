@@ -128,9 +128,13 @@ else
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label">其他臨時人員 (選填)</label>
-                            <InputText class="form-control" @bind-Value="workLog.CustomParticipants" placeholder="例如：王師傅, 陳先生" />
-                            <div class="form-text">若有多人，請用逗號 (,) 分隔。</div>
+                            <label class="form-label">外包/臨時單位名稱 (選填)</label>
+                            <InputText class="form-control" @bind-Value="workLog.CustomParticipants" placeholder="例如：坂和包商" />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">外包/臨時出勤人數</label>
+                            <InputNumber class="form-control" @bind-Value="workLog.CustomParticipantCount" min="0" />
+                            <div class="form-text">請輸入對應的總人數，用於精準計算專案總人時。</div>
                         </div>
                     </div>
                 </div>
@@ -240,7 +244,6 @@ else
                   OnClose="() => isGalleryVisible = false" />
 }
 
-
 @code {
     [Parameter]
     public int WorkOrderId { get; set; }
@@ -277,7 +280,6 @@ else
     {
         try
         {
-            // ✨ [效能與死鎖修正 1] 先取得使用者身分，避免深層呼叫 UserManager 引發連線爭奪
             var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
             var userPrincipal = authState.User;
             AppUser? currentUser = null;
@@ -287,7 +289,6 @@ else
                 currentUser = await UserManager.GetUserAsync(userPrincipal);
             }
 
-            // ✨ [效能與死鎖修正 2] 整個畫面「從頭到尾」只建立這唯一的一條資料庫連線！
             using var context = await DbFactory.CreateDbContextAsync();
 
             workOrder = await context.WorkOrders.AsNoTracking().FirstOrDefaultAsync(w => w.Id == WorkOrderId);
@@ -309,18 +310,16 @@ else
                     WorkOrderId = WorkOrderId,
                     LogDate = DateTime.Today,
                     CreatedById = currentUser?.Id,
-                    TimeSpent = 8
+                    TimeSpent = 8,
+                    CustomParticipantCount = 0
                 };
             }
             else
             {
-                // ✨ [效能與死鎖修正 3.1] 徹底解決 EF Core 日誌報錯與多重 Include 的效能問題
-                // 改用「分段載入 (Explicit Loading)」，完全避開 AsSplitQuery() 與 Cartesian Explosion 警告
                 workLog = await context.WorkLogs.FirstOrDefaultAsync(l => l.Id == WorkLogId);
 
                 if (workLog != null)
                 {
-                    // 分別將關聯資料載入，安全又快速
                     await context.Entry(workLog).Collection(l => l.Participants).LoadAsync();
                     await context.Entry(workLog).Collection(l => l.Photos).LoadAsync();
                     await context.Entry(workLog).Collection(l => l.Histories).Query().Include(h => h.EditedBy).LoadAsync();
@@ -335,7 +334,6 @@ else
                 }
             }
 
-            // ✨ [效能與死鎖修正 4] 將原本的 LoadMyDraftsAsync 邏輯直接整合進來，共用同一條安全連線
             if (currentUser != null)
             {
                 myDrafts = await context.FieldRecordDrafts
@@ -565,6 +563,7 @@ else
                 logToUpdate.TimeSpent = workLog.TimeSpent;
                 logToUpdate.Content = workLog.Content;
                 logToUpdate.CustomParticipants = workLog.CustomParticipants;
+                logToUpdate.CustomParticipantCount = workLog.CustomParticipantCount;
 
                 var existingIds = logToUpdate.Participants.Select(p => p.UserId).ToHashSet();
                 var selectedIds = selectedParticipantIds;
